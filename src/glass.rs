@@ -79,6 +79,11 @@ pub fn backdrop(x: i32, y: i32, w: i32, h: i32, radius_dp: f32, scale: f32) -> O
         }
     }
 
+    // An all-black grab means the capture didn't work on this machine: don't paint it.
+    if !rgba.chunks_exact(4).any(|p| p[0] > 2 || p[1] > 2 || p[2] > 2) {
+        return None;
+    }
+
     // Shrink by SHRINK (average blocks), blur small, enlarge smoothly.
     let (sw, sh) = (w / SHRINK, h / SHRINK);
     let mut small = vec![0u8; sw * sh * 4];

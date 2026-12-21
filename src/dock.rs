@@ -46,20 +46,23 @@ use crate::text::TextRenderer;
 use crate::ui::Ctx;
 
 // ---- look (dp) ----
-const ICON: f32 = 52.0; // resting icon size
-const GAP: f32 = 8.0;
-const PADX: f32 = 14.0;
-const PADY: f32 = 9.0;
+const ICON: f32 = 54.0; // resting icon size
+const GAP: f32 = 7.0; // icons sit close together, like the Mac
+const PADX: f32 = 12.0;
+const PADY: f32 = 6.0; // the dock is only a little taller than its icons
 const BODY_R: f32 = 24.0;
+const SEP_EXTRA: f32 = 2.0 * GAP; // room for the divider before the Recycle Bin
 const HEAD: f32 = 64.0; // room above the dock for magnified icons and the name label
 const BOTTOM: f32 = 10.0; // gap under the dock
 const SIDE: f32 = 80.0; // extra width each side for magnification
-const MAG: f32 = 0.3; // extra size at the mouse (0.3 = 30% bigger)
+const MAG: f32 = 0.32; // extra size at the mouse (0.32 = 32% bigger)
 const REACH: f32 = 110.0; // how far the magnification spreads
 const DH: f32 = ICON + 2.0 * PADY;
 
 const WM_APPBAR: u32 = WM_APP + 5;
 const TIMER_REFRESH: usize = 1;
+const TIMER_ANIM: usize = 2;
+const BIN_PATH: &str = "shell:RecycleBinFolder";
 const MAX_ICON_PX: u32 = 128;
 
 static HWND_DOCK: AtomicIsize = AtomicIsize::new(0);
@@ -71,6 +74,8 @@ struct Item {
     exe_lower: String,
     name: String,
     wins: Vec<isize>,
+    /// The Recycle Bin: always last, after a divider.
+    bin: bool,
 }
 
 struct Dock {
@@ -90,6 +95,11 @@ struct Dock {
     taskbar_state: usize,
     hidden: Vec<isize>,
     win_w_dp: f32,
+    /// Blurred wallpaper behind the dock (it sits in its own strip, so it rarely changes).
+    backdrop: Option<Pixmap>,
+    /// Current icon sizes (1.0 = resting), easing toward where the mouse wants them.
+    cur: Vec<f32>,
+    anim_on: bool,
 }
 
 thread_local! {
@@ -100,9 +110,9 @@ fn with<R>(f: impl FnOnce(&mut Dock) -> R) -> Option<R> {
     DOCK.with(|d| d.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
 }
 
-fn natural_w(n: usize) -> f32 {
+fn natural_w(n: usize, sep: bool) -> f32 {
     let n = n.max(1) as f32;
-    n * ICON + (n - 1.0) * GAP + 2.0 * PADX
+    n * ICON + (n - 1.0) * GAP + 2.0 * PADX + if sep { SEP_EXTRA } else { 0.0 }
 }
 
 pub fn init() -> Result<()> {
@@ -120,7 +130,7 @@ pub fn init() -> Result<()> {
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
 
         let scale = GetDpiForSystem() as f32 / 96.0;
-        let win_w_dp = natural_w(6) + 2.0 * SIDE;
+        let win_w_dp = natural_w(7, true) + 2.0 * SIDE;
         let (ww, wh) = ((win_w_dp * scale).round() as i32, ((HEAD + DH + BOTTOM) * scale).round() as i32);
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -164,6 +174,9 @@ pub fn init() -> Result<()> {
                 taskbar_state: 0,
                 hidden: Vec::new(),
                 win_w_dp,
+                backdrop: None,
+                cur: Vec::new(),
+                anim_on: false,
             });
         });
 
@@ -270,7 +283,7 @@ impl Dock {
         let mut items: Vec<Item> = Vec::new();
         for (lnk, exe_lower, name) in pinned {
             let ws: Vec<isize> = wins.iter().filter(|(e, _, _)| *e == exe_lower && !exe_lower.is_empty()).map(|(_, _, h)| *h).collect();
-            items.push(Item { path: lnk, exe_lower, name, wins: ws });
+            items.push(Item { path: lnk, exe_lower, name, wins: ws, bin: false });
         }
         // Running apps that aren't pinned, in a stable order.
         let mut extra: Vec<Item> = Vec::new();
@@ -282,7 +295,7 @@ impl Dock {
                 it.wins.push(*hwnd);
             } else {
                 let stem = exe.rsplit('\\').next().unwrap_or("").trim_end_matches(".exe").trim_end_matches(".EXE");
-                extra.push(Item { path: exe.clone(), exe_lower: exe_lower.clone(), name: titleize(stem), wins: vec![*hwnd] });
+                extra.push(Item { path: exe.clone(), exe_lower: exe_lower.clone(), name: titleize(stem), wins: vec![*hwnd], bin: false });
             }
         }
         for it in &extra {
@@ -293,19 +306,27 @@ impl Dock {
         extra.sort_by_key(|it| self.seen.iter().position(|s| *s == it.exe_lower).unwrap_or(usize::MAX));
         items.extend(extra);
 
+        // Recycle Bin at the end (icon changes when it has something in it).
+        let full = bin_full();
+        self.icons.insert(BIN_PATH.to_string(), bin_icon(full));
+        if self.icons.get(BIN_PATH).map(|o| o.is_some()).unwrap_or(false) {
+            items.push(Item { path: BIN_PATH.to_string(), exe_lower: String::new(), name: "Recycle Bin".into(), wins: Vec::new(), bin: true });
+        }
+
         for it in &items {
             if !self.icons.contains_key(&it.path) {
                 self.icons.insert(it.path.clone(), load_icon(&it.path));
             }
         }
         self.items = items;
+        self.cur.resize(self.items.len(), 1.0);
         self.relayout();
     }
 
     /// Resize and re-center the window for the current number of icons, then redraw.
     fn relayout(&mut self) {
         let s = self.scale;
-        self.win_w_dp = natural_w(self.items.len()) + 2.0 * SIDE;
+        self.win_w_dp = natural_w(self.items.len(), self.has_bin()) + 2.0 * SIDE;
         unsafe {
             let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             let (ww, wh) = (((self.win_w_dp * s).round() as i32).min(sw), ((HEAD + DH + BOTTOM) * s).round() as i32);
@@ -319,7 +340,9 @@ impl Dock {
             abd.rc.top = abd.rc.bottom - reserve;
             SHAppBarMessage(ABM_SETPOS, &mut abd);
             let bottom = abd.rc.bottom;
-            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, (sw - ww) / 2, bottom - wh, ww, wh, SWP_NOACTIVATE);
+            let (wx, wy) = ((sw - ww) / 2, bottom - wh);
+            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, wx, wy, ww, wh, SWP_NOACTIVATE);
+            self.backdrop = crate::glass::backdrop(wx, wy, ww, wh, 10.0, s);
         }
         self.render();
     }
@@ -353,27 +376,69 @@ impl Dock {
 
     // ------------------------------------------------------------ drawing
 
+    fn has_bin(&self) -> bool {
+        self.items.len() > 1 && self.items.last().map(|i| i.bin).unwrap_or(false)
+    }
+
+    /// Where each icon wants to be sized, from the mouse position (1.0 = resting).
+    fn targets(&self) -> Vec<f32> {
+        let s = self.scale;
+        let n = self.items.len();
+        let ww = self.canvas.w as f32 / s;
+        let Some(m) = self.mouse.map(|x| x / s) else { return vec![1.0; n] };
+        let mut x = (ww - natural_w(n, self.has_bin())) / 2.0 + PADX;
+        (0..n)
+            .map(|i| {
+                if self.has_bin() && i == n - 1 {
+                    x += SEP_EXTRA;
+                }
+                let cx = x + ICON / 2.0;
+                x += ICON + GAP;
+                let d = ((m - cx).abs() / REACH).min(1.0);
+                1.0 + MAG * 0.5 * (1.0 + (std::f32::consts::PI * d).cos())
+            })
+            .collect()
+    }
+
+    /// Ease the icon sizes toward their targets. True while still moving.
+    fn step(&mut self) -> bool {
+        let t = self.targets();
+        self.cur.resize(t.len(), 1.0);
+        let mut moving = false;
+        for (c, t) in self.cur.iter_mut().zip(t) {
+            let d = t - *c;
+            if d.abs() < 0.004 {
+                *c = t;
+            } else {
+                *c += d * 0.34;
+                moving = true;
+            }
+        }
+        moving
+    }
+
+    /// Start the short animation timer (only runs while icons are changing size).
+    fn kick(&mut self) {
+        if !self.anim_on {
+            unsafe { SetTimer(self.hwnd, TIMER_ANIM, 16, None) };
+            self.anim_on = true;
+        }
+    }
+
     fn render(&mut self) {
         let Some(mut pm) = self.canvas.take() else { return };
         let s = self.scale;
         let (wpx, hpx) = (self.canvas.w as f32, self.canvas.h as f32);
         let ww = wpx / s;
         let n = self.items.len();
-        let mdp = self.mouse.map(|x| x / s);
-
-        // Magnification: each icon grows by how close the mouse is to its resting center.
-        let rest_left = (ww - natural_w(n)) / 2.0 + PADX;
-        let scales: Vec<f32> = (0..n)
-            .map(|i| match mdp {
-                Some(m) => {
-                    let cx = rest_left + i as f32 * (ICON + GAP) + ICON / 2.0;
-                    let d = ((m - cx).abs() / REACH).min(1.0);
-                    1.0 + MAG * 0.5 * (1.0 + (std::f32::consts::PI * d).cos())
-                }
-                None => 1.0,
-            })
-            .collect();
-        let total = if n == 0 { natural_w(1) } else { scales.iter().map(|k| ICON * k).sum::<f32>() + (n as f32 - 1.0) * GAP + 2.0 * PADX };
+        let sep = self.has_bin();
+        self.cur.resize(n, 1.0);
+        let scales = self.cur.clone();
+        let total = if n == 0 {
+            natural_w(1, false)
+        } else {
+            scales.iter().map(|k| ICON * k).sum::<f32>() + (n as f32 - 1.0) * GAP + 2.0 * PADX + if sep { SEP_EXTRA } else { 0.0 }
+        };
         let left = (ww - total) / 2.0;
 
         let mut guard = self.text.as_ref().map(|t| t.borrow_mut());
@@ -382,7 +447,7 @@ impl Dock {
         // Soft shadow under the dock, cut out where the glass is so the glass stays clear.
         for i in 0..9 {
             let g = (9 - i) as f32 * 1.5;
-            c.rrect(left - g, HEAD + 5.0 - g, total + 2.0 * g, DH + 2.0 * g, BODY_R + g, [0, 0, 0, 6]);
+            c.rrect(left - g, HEAD + 5.0 - g, total + 2.0 * g, DH + 2.0 * g, BODY_R + g, [0, 0, 0, 5]);
         }
         let (bx, by, bw, bh) = (left * s, HEAD * s, total * s, DH * s);
         if let Some(path) = rounded_rect(bx, by, bw, bh, BODY_R * s) {
@@ -390,7 +455,7 @@ impl Dock {
             clear.blend_mode = tiny_skia::BlendMode::Clear;
             clear.anti_alias = true;
             c.pm.fill_path(&path, &clear, FillRule::Winding, Transform::identity(), None);
-            glass_body(c.pm, &path, bx, by, bw, bh, s);
+            glass_body(c.pm, &path, self.backdrop.as_ref(), bx, by, bw, bh, s);
         }
 
         // Icons, sitting on the bottom of the dock and growing upward.
@@ -398,29 +463,48 @@ impl Dock {
         let mut x = left + PADX;
         let bottom = HEAD + DH - PADY;
         for (i, it) in self.items.iter().enumerate() {
+            if sep && i == n - 1 {
+                // Thin divider before the Recycle Bin.
+                let lx = x + (SEP_EXTRA - GAP) / 2.0;
+                c.rrect(lx, bottom - ICON * 0.86, 1.0, ICON * 0.8, 0.5, [255, 255, 255, 70]);
+                x += SEP_EXTRA;
+            }
             let size = ICON * scales[i];
             let top = bottom - size;
             let icon = self.icons.get(&it.path).and_then(|o| o.as_ref());
-            draw_tile(&mut c, x, top, size, icon);
+            draw_icon(&mut c, x, top, size, icon);
             if !it.wins.is_empty() {
-                let dot = 4.2;
-                c.rrect(x + size / 2.0 - dot / 2.0, HEAD + DH - 6.2, dot, dot, dot / 2.0, [255, 255, 255, 215]);
+                let dot = 4.0;
+                c.rrect(x + ICON * scales[i] / 2.0 - dot / 2.0, HEAD + DH - 5.0, dot, dot, dot / 2.0, [255, 255, 255, 200]);
             }
-            rects.push([x * s, top * s, (x + size) * s, (bottom) * s]);
+            rects.push([x * s, top * s, (x + size) * s, bottom * s]);
             x += size + GAP;
         }
 
-        // Name label above the hovered icon.
+        // Name bubble above the hovered icon: small frosted glass with a tail, like the Mac.
         if let Some(i) = self.hover {
             if let (Some(it), Some(r)) = (self.items.get(i), rects.get(i)) {
                 c.set_style(true, false);
                 let tw = c.text_width(&it.name, 12.5);
-                let (lw, lh) = (tw + 22.0, 26.0);
+                let (lw, lh) = (tw + 24.0, 26.0);
                 let cx = (r[0] + r[2]) / 2.0 / s;
                 let lx = (cx - lw / 2.0).clamp(4.0, ww - lw - 4.0);
-                let ly = (r[1] / s - lh - 8.0).max(2.0);
-                c.rrect(lx, ly, lw, lh, 9.0, [28, 28, 34, 190]);
-                c.text(&it.name, lx + 11.0, ly + 17.5, 12.5, [255, 255, 255], 1.0, tw + 8.0);
+                let ly = (r[1] / s - lh - 12.0).max(2.0);
+                let (px, py, pw, ph) = (lx * s, ly * s, lw * s, lh * s);
+                if let Some(path) = rounded_rect(px, py, pw, ph, 10.0 * s) {
+                    crate::glass::fill_glass(c.pm, &path, (px, py, pw, ph), None, [92, 94, 104, 150], 60, true, s);
+                }
+                // Tail pointing at the icon.
+                let (tx, ty) = (cx.clamp(lx + 12.0, lx + lw - 12.0) * s, (ly + lh) * s);
+                let mut pb = tiny_skia::PathBuilder::new();
+                pb.move_to(tx - 6.0 * s, ty - 0.5 * s);
+                pb.line_to(tx, ty + 6.0 * s);
+                pb.line_to(tx + 6.0 * s, ty - 0.5 * s);
+                pb.close();
+                if let Some(tail) = pb.finish() {
+                    c.fill(&tail, [92, 94, 104, 150]);
+                }
+                c.text(&it.name, lx + 12.0, ly + 17.5, 12.5, [255, 255, 255], 1.0, tw + 8.0);
                 c.set_style(false, false);
             }
         }
@@ -464,30 +548,21 @@ impl Dock {
     }
 }
 
-/// The liquid glass body: almost clear, a soft sheen, a bright rounded outline, a specular
-/// streak across the top and a faint bounce light at the bottom.
-fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, x: f32, y: f32, w: f32, h: f32, s: f32) {
+/// The liquid glass body, after the macOS dock: light frosted glass (the blurred wallpaper
+/// shows through), a bright thin rim that is strongest at the top, a soft sheen across the
+/// top half, and a little bounce light inside the bottom edge.
+fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, backdrop: Option<&Pixmap>, x: f32, y: f32, w: f32, h: f32, s: f32) {
     let id = Transform::identity();
-    // Sheen: slightly brighter at the top, almost nothing at the bottom.
-    fill_vgrad(pm, path, y, y + h, [255, 255, 255, 40], [225, 235, 255, 10]);
-    // Specular streak along the top edge.
-    if let Some(sh) = LinearGradient::new(
-        Point::from_xy(x, y),
-        Point::from_xy(x, y + h * 0.5),
-        vec![GradientStop::new(0.0, Color::from_rgba8(255, 255, 255, 90)), GradientStop::new(1.0, Color::from_rgba8(255, 255, 255, 0))],
-        SpreadMode::Pad,
-        id,
-    ) {
-        let mut p = Paint::default();
-        p.anti_alias = true;
-        p.shader = sh;
-        pm.fill_path(path, &p, FillRule::Winding, id, None);
-    }
+    // Blurred wallpaper + a light milky tint. Without the capture, fake the frost with a stronger tint.
+    let tint = if backdrop.is_some() { [255, 255, 255, 50] } else { [232, 238, 250, 96] };
+    crate::glass::fill_glass(pm, path, (x, y, w, h), backdrop, tint, 0, false, s);
+    // Sheen: brighter at the top, fading toward the bottom.
+    fill_vgrad(pm, path, y, y + h, [255, 255, 255, 54], [255, 255, 255, 6]);
     // Bounce light inside the bottom edge.
     if let Some(sh) = LinearGradient::new(
         Point::from_xy(x, y + h),
-        Point::from_xy(x, y + h * 0.62),
-        vec![GradientStop::new(0.0, Color::from_rgba8(210, 225, 255, 38)), GradientStop::new(1.0, Color::from_rgba8(210, 225, 255, 0))],
+        Point::from_xy(x, y + h * 0.6),
+        vec![GradientStop::new(0.0, Color::from_rgba8(235, 242, 255, 46)), GradientStop::new(1.0, Color::from_rgba8(235, 242, 255, 0))],
         SpreadMode::Pad,
         id,
     ) {
@@ -496,15 +571,23 @@ fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, x: f32, y: f32, w: f32, h
         p.shader = sh;
         pm.fill_path(path, &p, FillRule::Winding, id, None);
     }
-    // Outline: bright at the top-left, fading, with a glint at the bottom-right.
+    // Faint inner edge glow, just inside the outline.
+    let inset = 1.6 * s;
+    if let Some(inner) = rounded_rect(x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, (BODY_R * s - inset).max(2.0)) {
+        let mut p = Paint::default();
+        p.set_color_rgba8(255, 255, 255, 26);
+        p.anti_alias = true;
+        let stroke = tiny_skia::Stroke { width: 1.4 * s, ..Default::default() };
+        pm.stroke_path(&inner, &p, &stroke, id, None);
+    }
+    // Outline: bright at the top, softer along the sides, with a glint at the bottom-right.
     if let Some(sh) = LinearGradient::new(
         Point::from_xy(x, y),
-        Point::from_xy(x + w, y + h),
+        Point::from_xy(x + w * 0.35, y + h),
         vec![
             GradientStop::new(0.0, Color::from_rgba8(255, 255, 255, 235)),
-            GradientStop::new(0.35, Color::from_rgba8(255, 255, 255, 120)),
-            GradientStop::new(0.7, Color::from_rgba8(255, 255, 255, 110)),
-            GradientStop::new(1.0, Color::from_rgba8(255, 255, 255, 215)),
+            GradientStop::new(0.5, Color::from_rgba8(255, 255, 255, 105)),
+            GradientStop::new(1.0, Color::from_rgba8(255, 255, 255, 190)),
         ],
         SpreadMode::Pad,
         id,
@@ -512,7 +595,7 @@ fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, x: f32, y: f32, w: f32, h
         let mut p = Paint::default();
         p.anti_alias = true;
         p.shader = sh;
-        let stroke = tiny_skia::Stroke { width: (1.5 * s).max(1.0), ..Default::default() };
+        let stroke = tiny_skia::Stroke { width: (1.3 * s).max(1.0), ..Default::default() };
         pm.stroke_path(path, &p, &stroke, id, None);
     }
 }
@@ -536,7 +619,7 @@ fn fill_vgrad(pm: &mut Pixmap, path: &tiny_skia::Path, y0: f32, y1: f32, a: [u8;
 }
 
 /// Just the app's own icon: no tile, shadow or outline around it.
-fn draw_tile(c: &mut Ctx, x: f32, y: f32, size: f32, icon: Option<&Pixmap>) {
+fn draw_icon(c: &mut Ctx, x: f32, y: f32, size: f32, icon: Option<&Pixmap>) {
     let s = c.s;
     if let Some(ic) = icon {
         let (px, py, pw) = (x * s, y * s, size * s);
@@ -657,15 +740,18 @@ fn load_icon(path: &str) -> Option<Pixmap> {
         }
         let r = hicon_to_pixmap(hicon);
         let _ = DestroyIcon(hicon);
-        let pm = r?;
-        if pm.width() > MAX_ICON_PX {
-            let mut small = Pixmap::new(MAX_ICON_PX, MAX_ICON_PX)?;
-            let k = MAX_ICON_PX as f32 / pm.width() as f32;
-            small.draw_pixmap(0, 0, pm.as_ref(), &PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() }, Transform::from_scale(k, k), None);
-            return Some(small);
-        }
-        Some(pm)
+        shrink(r?)
     }
+}
+
+fn shrink(pm: Pixmap) -> Option<Pixmap> {
+    if pm.width() > MAX_ICON_PX {
+        let mut small = Pixmap::new(MAX_ICON_PX, MAX_ICON_PX)?;
+        let k = MAX_ICON_PX as f32 / pm.width() as f32;
+        small.draw_pixmap(0, 0, pm.as_ref(), &PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() }, Transform::from_scale(k, k), None);
+        return Some(small);
+    }
+    Some(pm)
 }
 
 unsafe fn hicon_to_pixmap(hicon: HICON) -> Option<Pixmap> {
@@ -714,6 +800,29 @@ unsafe fn hicon_to_pixmap(hicon: HICON) -> Option<Pixmap> {
     result
 }
 
+// ---------------------------------------------------------------- recycle bin
+
+fn bin_full() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO};
+    unsafe {
+        let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+        SHQueryRecycleBinW(PCWSTR::null(), &mut info).is_ok() && info.i64NumItems > 0
+    }
+}
+
+fn bin_icon(full: bool) -> Option<Pixmap> {
+    use windows::Win32::UI::Shell::{SHGetStockIconInfo, SHGSI_SYSICONINDEX, SHSTOCKICONINFO, SIID_RECYCLER, SIID_RECYCLERFULL};
+    unsafe {
+        let mut info = SHSTOCKICONINFO { cbSize: size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
+        SHGetStockIconInfo(if full { SIID_RECYCLERFULL } else { SIID_RECYCLER }, SHGSI_SYSICONINDEX, &mut info).ok()?;
+        let list = SHGetImageList::<IImageList>(4).ok()?;
+        let hicon = list.GetIcon(info.iSysImageIndex, 1).ok()?;
+        let pm = hicon_to_pixmap(hicon);
+        let _ = DestroyIcon(hicon);
+        shrink(pm?)
+    }
+}
+
 // ---------------------------------------------------------------- events
 
 unsafe extern "system" fn on_event(
@@ -752,9 +861,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 d.mouse = Some(mx as f32);
                 d.hover = d.hit(mx as f32, my as f32);
-                d.render();
-                // After growing, the icon under the mouse may have changed.
-                d.hover = d.hit(mx as f32, my as f32);
+                d.kick();
             });
             LRESULT(0)
         }
@@ -763,7 +870,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 d.tracking = false;
                 d.mouse = None;
                 d.hover = None;
-                d.render();
+                d.kick();
             });
             LRESULT(0)
         }
@@ -778,7 +885,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_TIMER => {
-            if wp.0 == TIMER_REFRESH {
+            if wp.0 == TIMER_ANIM {
+                with(|d| {
+                    let moving = d.step();
+                    d.render();
+                    d.hover = d.mouse.and_then(|_| d.hover);
+                    if !moving {
+                        let _ = KillTimer(hwnd, TIMER_ANIM);
+                        d.anim_on = false;
+                    }
+                });
+            } else if wp.0 == TIMER_REFRESH {
                 let _ = KillTimer(hwnd, TIMER_REFRESH);
                 with(|d| {
                     d.refresh();

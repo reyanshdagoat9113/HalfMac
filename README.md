@@ -36,10 +36,15 @@ A macOS-style dock at the bottom of the screen that **replaces the Windows taskb
 to auto-hide so it gives its space back), and the dock reserves a strip instead, so maximized windows stop above it.
 Nothing but app icons: no tray, clock, weather, language or Wi-Fi.
 
-- Icons: the apps pinned to your old taskbar, then anything else that's running. A dot under an icon = open.
-- Just the app icons, with nothing around them. They grow a little near the mouse and show their name on hover.
+- Icons: the apps pinned to your old taskbar, then anything else that's running, then a thin divider and the
+  Recycle Bin (empty/full icon), like the Mac's Trash. A dot under an icon = open.
+- Laid out like the Mac dock: big bare icons packed close, in a low capsule only a little taller than they are.
+  They grow smoothly near the mouse (a short animation that only runs while they move) and a small frosted
+  bubble with the app name appears above the hovered one.
+- Look: light frosted liquid glass. The wallpaper behind is blurred through it, with a bright thin outline
+  (strongest on top), a sheen across the top half, a faint inner edge glow and bounce light along the bottom.
+  If the screen can't be captured for the blur, it falls back to a frosted tint.
 - Click: opens the app, or brings its window forward (restores it if minimized).
-- Look: almost clear liquid glass with a bright outline, a sheen along the top and a soft bounce light at the bottom.
 - Light: no polling. Window open/close events (debounced) refresh the list; it only redraws on mouse movement.
 - Quitting (right-click the island) gives the Windows taskbar back. If the app ever crashes and the taskbar stays
   hidden, run `taskkill /f /im explorer.exe` then `explorer` (or sign out and in).
