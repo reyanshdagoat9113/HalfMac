@@ -64,6 +64,7 @@ enum BarHit {
     Volume,
     Bluetooth,
     Brightness,
+    Tray,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -292,10 +293,11 @@ impl Bar {
         let mut edge = x + 22.0;
         let mut quick: Vec<(BarHit, f32)> = Vec::new();
         let bt_state = controls::bt();
-        for h in [BarHit::Volume, BarHit::Bluetooth, BarHit::Brightness] {
+        for h in [BarHit::Volume, BarHit::Bluetooth, BarHit::Brightness, BarHit::Tray] {
             let show = match h {
                 BarHit::Volume => self.vol.is_some(),
                 BarHit::Bluetooth => bt_state != Bt::Missing,
+                BarHit::Tray => true,
                 _ => self.has_brightness,
             };
             if show {
@@ -395,6 +397,7 @@ impl Bar {
                         icons::speaker(&mut c, *cx, mid + dy, v, m, &col);
                     }
                     BarHit::Bluetooth => icons::bluetooth(&mut c, *cx, mid + dy, bt_state == Bt::On, &col),
+                    BarHit::Tray => icons::chevron(&mut c, *cx, mid + dy, &col),
                     _ => icons::sun(&mut c, *cx, mid + dy, &col),
                 }
             }
@@ -634,12 +637,26 @@ fn win_key(extra: Option<u8>) {
     }
 }
 
+/// Windows has no API for other apps' tray icons, so open the real overflow flyout:
+/// Win+B focuses the tray chevron, Enter opens it.
+fn open_tray() {
+    win_key(Some(0x42)); // 'B'
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        unsafe {
+            keybd_event(0x0D, 0, KEYBD_EVENT_FLAGS(0), 0);
+            keybd_event(0x0D, 0, KEYEVENTF_KEYUP, 0);
+        }
+    });
+}
+
 fn click(h: BarHit) {
     match h {
         BarHit::Logo => win_key(None),
         BarHit::Clock => win_key(Some(VK_N.0 as u8)),
         BarHit::Wifi => open("ms-availablenetworks:"),
         BarHit::Battery => open("ms-settings:batterysaver"),
+        BarHit::Tray => open_tray(),
         BarHit::Volume | BarHit::Bluetooth | BarHit::Brightness => crate::popover::toggle(),
     }
 }
