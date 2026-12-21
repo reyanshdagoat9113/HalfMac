@@ -41,12 +41,14 @@ use crate::resources::Resources;
 use crate::ui::{draw_nav, nav_hit, pause_icon, play_icon, skip_icon, Ctx, Hit, ACCENT, BAR_H, PILL_H, PILL_W};
 
 // Sizes in device-independent pixels (multiplied by the DPI scale at runtime).
-const CANVAS_W: f32 = PILL_W + 40.0;
-const CANVAS_H: f32 = PILL_H + 36.0;
-const COLLAPSED: (f32, f32) = (72.0, 20.0);
+/// The pages are laid out for PILL_W x PILL_H; when expanded everything is drawn this much bigger.
+const ZOOM: f32 = 1.08;
+const CANVAS_W: f32 = PILL_W * ZOOM + 40.0;
+const CANVAS_H: f32 = PILL_H * ZOOM + 36.0;
+const COLLAPSED: (f32, f32) = (64.0, 18.0);
 /// Puts the resting pill in the vertical middle of the top bar.
 const TOP_MARGIN: f32 = (BAR_H - COLLAPSED.1) / 2.0;
-const EXPANDED: (f32, f32) = (PILL_W, PILL_H);
+const EXPANDED: (f32, f32) = (PILL_W * ZOOM, PILL_H * ZOOM);
 const EXPANDED_RADIUS: f32 = 22.0;
 /// Thin white outline around the pill (dp, alpha 0-255).
 const OUTLINE_W: f32 = 1.0;
@@ -403,7 +405,7 @@ impl Island {
         let s = self.scale;
         let x = (self.canvas.0 as f32 - self.w.pos) / 2.0;
         let y = TOP_MARGIN * s;
-        ((px as f32 - x) / s, (py as f32 - y) / s)
+        ((px as f32 - x) / (s * ZOOM), (py as f32 - y) / (s * ZOOM))
     }
 
     fn hit_test(&self, px: i32, py: i32) -> Option<Hit> {
@@ -503,7 +505,7 @@ impl Island {
             hover: self.hover,
         };
         let mut text_guard = self.text.as_ref().map(|t| t.borrow_mut());
-        let mut ctx = Ctx { pm: &mut pm, text: text_guard.as_deref_mut(), logo: self.logo.as_ref(), x, y, w, h, s, fade: progress * progress, style: Default::default() };
+        let mut ctx = Ctx { pm: &mut pm, text: text_guard.as_deref_mut(), logo: self.logo.as_ref(), x, y, w, h, s: s * ZOOM, fade: progress * progress, style: Default::default() };
         draw_content(&mut ctx, &view);
 
         // tiny-skia gives premultiplied RGBA; Windows wants premultiplied BGRA.
