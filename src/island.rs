@@ -405,7 +405,6 @@ impl Island {
                 ([0, 0, 0, 245], 0)
             };
             crate::glass::fill_glass(&mut pm, &path, (x, y, w, h), self.backdrop.as_ref(), tint, hl, false, s);
-            crate::glass::noise(&mut pm, &path, 0.06);
         }
         // Thin white outline, kept just inside the pill's edge.
         let ow = OUTLINE_W * s;

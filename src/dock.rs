@@ -556,8 +556,6 @@ fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, backdrop: Option<&Pixmap>
     // Blurred wallpaper + a light milky tint. Without the capture, fake the frost with a stronger tint.
     let tint = if backdrop.is_some() { [255, 255, 255, 30] } else { [232, 238, 250, 66] };
     crate::glass::fill_glass(pm, path, (x, y, w, h), backdrop, tint, 0, false, s);
-    // Acrylic grain.
-    crate::glass::noise(pm, path, 0.075);
     // Sheen: brighter at the top, fading toward the bottom.
     fill_vgrad(pm, path, y, y + h, [255, 255, 255, 34], [255, 255, 255, 3]);
     // Bounce light inside the bottom edge.
