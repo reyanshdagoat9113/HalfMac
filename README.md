@@ -39,8 +39,13 @@ a second after the mouse leaves it. While it's up it floats over your windows, w
 The Windows taskbar stays completely hidden the whole time. Nothing but app icons: no tray, clock, weather, language
 or Wi-Fi. Hidden while a fullscreen app (game, video) is in front.
 
-- Icons: the apps pinned to your old taskbar, then anything else that's running, then a thin divider and the
-  Recycle Bin (empty/full icon), like the Mac's Trash. A dot under an icon = open.
+- Icons: your kept apps on the left; a thin divider; then apps that are open but not kept, and the Recycle Bin
+  (empty/full icon) at the very end. A dot under an icon = open.
+- Every icon is the app's real icon, asked from the shell (works for .exe, shortcuts and Store apps like Settings
+  or Calculator), never a stand-in.
+- Add / remove: right-click an icon for Keep in Dock / Remove from Dock / Close / Open (Recycle Bin: Empty).
+  Right-click the dock's empty space for Add App to Dock... (pick an .exe or shortcut). The kept list is saved in
+  `%LOCALAPPDATA%\\my-windows\\pinned.txt` (first run starts from what was pinned to your Windows taskbar).
 - Laid out like the Mac dock: big bare icons packed close, in a low capsule only a little taller than they are.
   They grow smoothly near the mouse (a short animation that only runs while they move) and a small frosted
   bubble with the app name appears above the hovered one.
@@ -53,7 +58,7 @@ or Wi-Fi. Hidden while a fullscreen app (game, video) is in front.
   `%LOCALAPPDATA%\my-windows\taskbar-state.txt`, so even after a crash the next clean quit restores it.
 - Quitting (right-click the island) gives the Windows taskbar back. If the app ever crashes and the taskbar stays
   hidden, run `taskkill /f /im explorer.exe` then `explorer` (or sign out and in).
-- Not yet: pinning/unpinning from the dock, reordering, right-click menus, Store (UWP) apps as separate icons.
+- Not yet: reordering by dragging, glass-styled menus (they're the native Windows menus for now).
 
 ## Island
 

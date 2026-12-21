@@ -20,11 +20,15 @@ use tiny_skia::{
     SpreadMode, Transform,
 };
 use windows::core::{w, Interface, Result, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{BOOL, CloseHandle, COLORREF, HWND, LPARAM, LRESULT, RECT, TRUE, WPARAM};
+use windows::Win32::Foundation::{BOOL, CloseHandle, COLORREF, POINT, SIZE, HWND, LPARAM, LRESULT, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, WIN32_FIND_DATAW};
-use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
+use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IBindCtx, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
+use windows::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow, SHGetPropertyStoreFromParsingName, GPS_DEFAULT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -34,7 +38,8 @@ use windows::Win32::UI::Controls::{IImageList, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{
-    IShellLinkW, SHAppBarMessage, SHGetFileInfoW, SHGetImageList, ShellExecuteW, ShellLink, ABM_GETSTATE, ABM_SETSTATE,
+    IShellItem, IShellItemImageFactory, IShellLinkW, SHAppBarMessage, SHCreateItemFromParsingName, SHEmptyRecycleBinW,
+    SIGDN_NORMALDISPLAY, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SHGetFileInfoW, SHGetImageList, ShellExecuteW, ShellLink, ABM_GETSTATE, ABM_SETSTATE,
     APPBARDATA,
     SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SYSICONINDEX,
 };
@@ -76,6 +81,8 @@ struct Item {
     wins: Vec<isize>,
     /// The Recycle Bin: always last, after a divider.
     bin: bool,
+    /// Goes after the divider (running but not kept in the dock, and the Recycle Bin).
+    after_div: bool,
 }
 
 struct Dock {
@@ -100,6 +107,9 @@ struct Dock {
     /// Current icon sizes (1.0 = resting), easing toward where the mouse wants them.
     cur: Vec<f32>,
     anim_on: bool,
+    /// Apps kept in the dock (paths of .exe / .lnk / shell:AppsFolder\\..., saved in pinned.txt).
+    pins: Vec<String>,
+    menu_open: bool,
     /// Auto-hide: 0 = fully hidden below the screen edge, 1 = fully shown.
     slide: f32,
     shown: bool,
@@ -213,6 +223,8 @@ pub fn init() -> Result<()> {
                 win_w_dp,
                 cur: Vec::new(),
                 anim_on: false,
+                pins: load_pins(),
+                menu_open: false,
                 slide: 0.0,
                 shown: false,
                 suspended: false,
@@ -389,24 +401,30 @@ impl Dock {
 
     fn refresh(&mut self) {
         let wins = running_windows();
-        let pinned = self.read_pinned();
 
         let mut items: Vec<Item> = Vec::new();
-        for (lnk, exe_lower, name) in pinned {
-            let ws: Vec<isize> = wins.iter().filter(|(e, _, _)| *e == exe_lower && !exe_lower.is_empty()).map(|(_, _, h)| *h).collect();
-            items.push(Item { path: lnk, exe_lower, name, wins: ws, bin: false });
+        let pins = self.pins.clone();
+        for p in pins {
+            let Some((key, name)) = self.pin_info(&p) else { continue };
+            let ws: Vec<isize> = wins.iter().filter(|(k, _, _)| *k == key && !key.is_empty()).map(|(_, _, h)| *h).collect();
+            items.push(Item { path: p, exe_lower: key, name, wins: ws, bin: false, after_div: false });
         }
-        // Running apps that aren't pinned, in a stable order.
+        // Running apps that aren't kept in the dock go after the divider, in a stable order.
         let mut extra: Vec<Item> = Vec::new();
-        for (exe_lower, exe, hwnd) in &wins {
-            if items.iter().any(|i| i.exe_lower == *exe_lower) {
+        for (key, path, hwnd) in &wins {
+            if items.iter().any(|i| i.exe_lower == *key) {
                 continue;
             }
-            if let Some(it) = extra.iter_mut().find(|i| i.exe_lower == *exe_lower) {
+            if let Some(it) = extra.iter_mut().find(|i| i.exe_lower == *key) {
                 it.wins.push(*hwnd);
             } else {
-                let stem = exe.rsplit('\\').next().unwrap_or("").trim_end_matches(".exe").trim_end_matches(".EXE");
-                extra.push(Item { path: exe.clone(), exe_lower: exe_lower.clone(), name: titleize(stem), wins: vec![*hwnd], bin: false });
+                let name = if path.starts_with("shell:") {
+                    shell_display_name(path).unwrap_or_else(|| "App".into())
+                } else {
+                    let stem = path.rsplit('\\').next().unwrap_or("").trim_end_matches(".exe").trim_end_matches(".EXE");
+                    titleize(stem)
+                };
+                extra.push(Item { path: path.clone(), exe_lower: key.clone(), name, wins: vec![*hwnd], bin: false, after_div: true });
             }
         }
         for it in &extra {
@@ -417,11 +435,11 @@ impl Dock {
         extra.sort_by_key(|it| self.seen.iter().position(|s| *s == it.exe_lower).unwrap_or(usize::MAX));
         items.extend(extra);
 
-        // Recycle Bin at the end (icon changes when it has something in it).
+        // Recycle Bin at the very end (icon changes when it has something in it).
         let full = bin_full();
         self.icons.insert(BIN_PATH.to_string(), bin_icon(full));
         if self.icons.get(BIN_PATH).map(|o| o.is_some()).unwrap_or(false) {
-            items.push(Item { path: BIN_PATH.to_string(), exe_lower: String::new(), name: "Recycle Bin".into(), wins: Vec::new(), bin: true });
+            items.push(Item { path: BIN_PATH.to_string(), exe_lower: String::new(), name: "Recycle Bin".into(), wins: Vec::new(), bin: true, after_div: true });
         }
 
         for it in &items {
@@ -434,10 +452,44 @@ impl Dock {
         self.relayout();
     }
 
+    /// For a kept app: the key used to match its running windows, and its display name.
+    fn pin_info(&mut self, p: &str) -> Option<(String, String)> {
+        if let Some(aumid) = p.strip_prefix("shell:AppsFolder\\") {
+            let name = shell_display_name(p).unwrap_or_else(|| aumid.to_string());
+            return Some((format!("aumid:{}", aumid.to_lowercase()), name));
+        }
+        if !std::path::Path::new(p).exists() {
+            return None;
+        }
+        let stem = p.rsplit('\\').next().unwrap_or("");
+        if p.to_lowercase().ends_with(".lnk") {
+            let key = match self.lnk_cache.get(p) {
+                Some(k) => k.clone(),
+                None => {
+                    let k = match link_target(p) {
+                        Some(t) => t.to_lowercase(),
+                        None => aumid_of_path(p).map(|a| format!("aumid:{}", a.to_lowercase())).unwrap_or_default(),
+                    };
+                    self.lnk_cache.insert(p.to_string(), k.clone());
+                    k
+                }
+            };
+            Some((key, stem.trim_end_matches(".lnk").trim_end_matches(".LNK").to_string()))
+        } else {
+            Some((p.to_lowercase(), titleize(stem.trim_end_matches(".exe").trim_end_matches(".EXE"))))
+        }
+    }
+
+    fn save_pins(&self) {
+        if let Some(f) = app_dir().map(|d| d.join("pinned.txt")) {
+            let _ = std::fs::write(f, self.pins.join("\n"));
+        }
+    }
+
     /// Resize and re-center the window for the current number of icons, then redraw.
     fn relayout(&mut self) {
         let s = self.scale;
-        self.win_w_dp = natural_w(self.items.len(), self.has_bin()) + 2.0 * SIDE;
+        self.win_w_dp = natural_w(self.items.len(), self.sep_idx().is_some()) + 2.0 * SIDE;
         unsafe {
             let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             let (ww, wh) = (((self.win_w_dp * s).round() as i32).min(sw), ((HEAD + DH + BOTTOM) * s).round() as i32);
@@ -451,37 +503,11 @@ impl Dock {
         self.render();
     }
 
-    fn read_pinned(&mut self) -> Vec<(String, String, String)> {
-        let mut out = Vec::new();
-        let Ok(appdata) = std::env::var("APPDATA") else { return out };
-        let dir = format!("{appdata}\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar");
-        let Ok(rd) = std::fs::read_dir(dir) else { return out };
-        let mut files: Vec<String> = rd
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.extension().map(|x| x.eq_ignore_ascii_case("lnk")).unwrap_or(false))
-            .map(|p| p.to_string_lossy().to_string())
-            .collect();
-        files.sort_by_key(|f| f.to_lowercase());
-        for f in files {
-            let exe = match self.lnk_cache.get(&f) {
-                Some(e) => e.clone(),
-                None => {
-                    let e = link_target(&f).unwrap_or_default().to_lowercase();
-                    self.lnk_cache.insert(f.clone(), e.clone());
-                    e
-                }
-            };
-            let name = f.rsplit('\\').next().unwrap_or("").trim_end_matches(".lnk").to_string();
-            out.push((f, exe, name));
-        }
-        out
-    }
-
     // ------------------------------------------------------------ drawing
 
-    fn has_bin(&self) -> bool {
-        self.items.len() > 1 && self.items.last().map(|i| i.bin).unwrap_or(false)
+    /// Index of the first icon after the divider (None if there's nothing on one of the sides).
+    fn sep_idx(&self) -> Option<usize> {
+        self.items.iter().position(|i| i.after_div).filter(|&i| i > 0)
     }
 
     /// Where each icon wants to be sized, from the mouse position (1.0 = resting).
@@ -490,10 +516,11 @@ impl Dock {
         let n = self.items.len();
         let ww = self.canvas.w as f32 / s;
         let Some(m) = self.mouse.map(|x| x / s) else { return vec![1.0; n] };
-        let mut x = (ww - natural_w(n, self.has_bin())) / 2.0 + PADX;
+        let sep = self.sep_idx();
+        let mut x = (ww - natural_w(n, sep.is_some())) / 2.0 + PADX;
         (0..n)
             .map(|i| {
-                if self.has_bin() && i == n - 1 {
+                if Some(i) == sep {
                     x += SEP_EXTRA;
                 }
                 let cx = x + ICON / 2.0;
@@ -525,6 +552,10 @@ impl Dock {
 
     /// Called every 250 ms while shown: slide away once the mouse has been off the dock for a bit.
     fn check_away(&mut self) {
+        if self.menu_open {
+            self.away = 0;
+            return;
+        }
         unsafe {
             let mut pt = windows::Win32::Foundation::POINT::default();
             let mut r = RECT::default();
@@ -587,13 +618,13 @@ impl Dock {
         let (wpx, hpx) = (self.canvas.w as f32, self.canvas.h as f32);
         let ww = wpx / s;
         let n = self.items.len();
-        let sep = self.has_bin();
+        let sep = self.sep_idx();
         self.cur.resize(n, 1.0);
         let scales = self.cur.clone();
         let total = if n == 0 {
             natural_w(1, false)
         } else {
-            scales.iter().map(|k| ICON * k).sum::<f32>() + (n as f32 - 1.0) * GAP + 2.0 * PADX + if sep { SEP_EXTRA } else { 0.0 }
+            scales.iter().map(|k| ICON * k).sum::<f32>() + (n as f32 - 1.0) * GAP + 2.0 * PADX + if sep.is_some() { SEP_EXTRA } else { 0.0 }
         };
         let left = (ww - total) / 2.0;
 
@@ -619,8 +650,8 @@ impl Dock {
         let mut x = left + PADX;
         let bottom = HEAD + DH - PADY;
         for (i, it) in self.items.iter().enumerate() {
-            if sep && i == n - 1 {
-                // Thin divider before the Recycle Bin.
+            if Some(i) == sep {
+                // Thin divider between kept apps and everything else.
                 let lx = x + (SEP_EXTRA - GAP) / 2.0;
                 c.rrect(lx, bottom - ICON * 0.86, 1.0, ICON * 0.8, 0.5, [255, 255, 255, 70]);
                 x += SEP_EXTRA;
@@ -842,8 +873,11 @@ unsafe extern "system" fn collect_windows(h: HWND, lp: LPARAM) -> BOOL {
         if ok {
             let exe = String::from_utf16_lossy(&buf[..len as usize]);
             let lower = exe.to_lowercase();
-            // Store apps live inside this host: can't tell them apart, so leave them out.
+            // Store apps all run inside this host: ask the window which app it really is.
             if lower.ends_with("applicationframehost.exe") {
+                if let Some(aumid) = window_aumid(h) {
+                    col.out.push((format!("aumid:{}", aumid.to_lowercase()), format!("shell:AppsFolder\\{aumid}"), h.0 as isize));
+                }
                 return TRUE;
             }
             col.out.push((lower, exe, h.0 as isize));
@@ -880,6 +914,10 @@ fn link_target(lnk: &str) -> Option<String> {
 
 /// The app's icon, as big as Windows has it (up to 256 px), shrunk to at most 128 px.
 fn load_icon(path: &str) -> Option<Pixmap> {
+    // Ask the shell for the app's real icon (works for .exe, .lnk and Store apps alike).
+    if let Some(pm) = shell_icon(path) {
+        return Some(pm);
+    }
     unsafe {
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
         let mut sfi = SHFILEINFOW::default();
@@ -917,47 +955,232 @@ fn shrink(pm: Pixmap) -> Option<Pixmap> {
 unsafe fn hicon_to_pixmap(hicon: HICON) -> Option<Pixmap> {
     let mut ii = ICONINFO::default();
     GetIconInfo(hicon, &mut ii).ok()?;
-    let result = (|| {
-        if ii.hbmColor.is_invalid() {
-            return None;
-        }
-        let mut bm = BITMAP::default();
-        GetObjectW(ii.hbmColor, size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void));
-        let (w, h) = (bm.bmWidth, bm.bmHeight);
-        if w <= 0 || h <= 0 {
-            return None;
-        }
-        let dc = GetDC(None);
-        let mut bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
-            ..Default::default()
-        };
-        let n = (w * h) as usize;
-        let mut buf = vec![0u8; n * 4];
-        GetDIBits(dc, ii.hbmColor, 0, h as u32, Some(buf.as_mut_ptr() as *mut c_void), &mut bmi, DIB_RGB_COLORS);
-        if buf.chunks_exact(4).all(|p| p[3] == 0) {
-            // Old-style icon: transparency lives in the mask.
-            let mut mask = vec![0u8; n * 4];
-            let mut mi = bmi;
-            GetDIBits(dc, ii.hbmMask, 0, h as u32, Some(mask.as_mut_ptr() as *mut c_void), &mut mi, DIB_RGB_COLORS);
-            for (p, m) in buf.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
-                p[3] = if m[0] == 0 { 255 } else { 0 };
-            }
-        }
-        ReleaseDC(None, dc);
-        // BGRA (straight) to premultiplied RGBA.
-        for p in buf.chunks_exact_mut(4) {
-            let a = p[3] as u32;
-            let (b, g, r) = (p[0] as u32, p[1] as u32, p[2] as u32);
-            p[0] = (r * a / 255) as u8;
-            p[1] = (g * a / 255) as u8;
-            p[2] = (b * a / 255) as u8;
-        }
-        Pixmap::from_vec(buf, IntSize::from_wh(w as u32, h as u32)?)
-    })();
+    let result = if ii.hbmColor.is_invalid() { None } else { bitmap_to_pixmap(ii.hbmColor, Some(ii.hbmMask)) };
     let _ = DeleteObject(ii.hbmColor);
     let _ = DeleteObject(ii.hbmMask);
     result
+}
+
+/// A 32-bit bitmap (with alpha, or with a separate mask) as a premultiplied RGBA pixmap.
+unsafe fn bitmap_to_pixmap(color: HBITMAP, mask_bm: Option<HBITMAP>) -> Option<Pixmap> {
+    let mut bm = BITMAP::default();
+    GetObjectW(color, size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void));
+    let (w, h) = (bm.bmWidth, bm.bmHeight);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let dc = GetDC(None);
+    let mut bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+        ..Default::default()
+    };
+    let n = (w * h) as usize;
+    let mut buf = vec![0u8; n * 4];
+    GetDIBits(dc, color, 0, h as u32, Some(buf.as_mut_ptr() as *mut c_void), &mut bmi, DIB_RGB_COLORS);
+    if buf.chunks_exact(4).all(|p| p[3] == 0) {
+        match mask_bm {
+            Some(mbm) => {
+                // Old-style icon: transparency lives in the mask.
+                let mut mask = vec![0u8; n * 4];
+                let mut mi = bmi;
+                GetDIBits(dc, mbm, 0, h as u32, Some(mask.as_mut_ptr() as *mut c_void), &mut mi, DIB_RGB_COLORS);
+                for (p, m) in buf.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+                    p[3] = if m[0] == 0 { 255 } else { 0 };
+                }
+            }
+            None => buf.chunks_exact_mut(4).for_each(|p| p[3] = 255),
+        }
+    }
+    ReleaseDC(None, dc);
+    // BGRA (straight) to premultiplied RGBA.
+    for p in buf.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        let (b, g, r) = (p[0] as u32, p[1] as u32, p[2] as u32);
+        p[0] = (r * a / 255) as u8;
+        p[1] = (g * a / 255) as u8;
+        p[2] = (b * a / 255) as u8;
+    }
+    Pixmap::from_vec(buf, IntSize::from_wh(w as u32, h as u32)?)
+}
+
+fn parse_item(path: &str) -> Option<IShellItem> {
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None::<&IBindCtx>).ok() }
+}
+
+/// The app's own icon from the shell, at up to 256 px (also Store apps via shell:AppsFolder).
+fn shell_icon(path: &str) -> Option<Pixmap> {
+    let item = parse_item(path)?;
+    unsafe {
+        let factory: IShellItemImageFactory = item.cast().ok()?;
+        let hbm = factory.GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+        let pm = bitmap_to_pixmap(hbm, None);
+        let _ = DeleteObject(hbm);
+        shrink(pm?)
+    }
+}
+
+fn shell_display_name(path: &str) -> Option<String> {
+    let item = parse_item(path)?;
+    unsafe {
+        let n = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let s = n.to_string().ok();
+        CoTaskMemFree(Some(n.0 as *const c_void));
+        s.filter(|x| !x.is_empty())
+    }
+}
+
+/// The app identity of a window (what Store apps use instead of an exe path).
+fn window_aumid(h: HWND) -> Option<String> {
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
+        let pv = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
+        let p = PropVariantToStringAlloc(&pv).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        s.filter(|x| !x.is_empty())
+    }
+}
+
+/// The same identity read from a shortcut file (for kept Store apps).
+fn aumid_of_path(path: &str) -> Option<String> {
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreFromParsingName(PCWSTR(wide.as_ptr()), None::<&IBindCtx>, GPS_DEFAULT).ok()?;
+        let pv = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
+        let p = PropVariantToStringAlloc(&pv).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        s.filter(|x| !x.is_empty())
+    }
+}
+
+// ---------------------------------------------------------------- kept apps (pinned.txt)
+
+fn app_dir() -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").ok()?).join("my-windows");
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir)
+}
+
+/// The kept apps. First run: start from what was pinned to the Windows taskbar.
+fn load_pins() -> Vec<String> {
+    let file = app_dir().map(|d| d.join("pinned.txt"));
+    if let Some(Ok(text)) = file.as_ref().map(std::fs::read_to_string) {
+        return text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    }
+    let mut pins: Vec<String> = Vec::new();
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let dir = format!("{appdata}\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar");
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            pins = rd
+                .filter_map(|e| e.ok())
+                .map(|e| e.path().to_string_lossy().to_string())
+                .filter(|p| p.to_lowercase().ends_with(".lnk"))
+                .collect();
+            pins.sort_by_key(|p| p.to_lowercase());
+        }
+    }
+    if let Some(f) = file {
+        let _ = std::fs::write(f, pins.join("\n"));
+    }
+    pins
+}
+
+/// "Add App...": pick an .exe or shortcut.
+unsafe fn pick_app() -> Option<String> {
+    let mut file = [0u16; 520];
+    let filter: Vec<u16> = "Apps and shortcuts\0*.exe;*.lnk\0\0".encode_utf16().collect();
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    if !GetOpenFileNameW(&mut ofn).as_bool() {
+        return None;
+    }
+    let n = file.iter().position(|&c| c == 0).unwrap_or(file.len());
+    Some(String::from_utf16_lossy(&file[..n]))
+}
+
+// ---------------------------------------------------------------- right-click menu
+
+const CMD_OPEN: usize = 1;
+const CMD_KEEP: usize = 2;
+const CMD_REMOVE: usize = 3;
+const CMD_CLOSE: usize = 4;
+const CMD_ADD: usize = 5;
+const CMD_EMPTY: usize = 6;
+
+/// A native pop-up menu at the mouse; returns the chosen command (0 = none).
+unsafe fn show_menu(hwnd: HWND, entries: &[(usize, String)]) -> usize {
+    let Ok(menu) = CreatePopupMenu() else { return 0 };
+    for (id, text) in entries {
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let _ = AppendMenuW(menu, MF_STRING, *id, PCWSTR(wide.as_ptr()));
+    }
+    let _ = SetForegroundWindow(hwnd);
+    let mut pt = POINT::default();
+    let _ = GetCursorPos(&mut pt);
+    let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN | TPM_CENTERALIGN, pt.x, pt.y, 0, hwnd, None);
+    let _ = DestroyMenu(menu);
+    cmd.0 as usize
+}
+
+impl Dock {
+    /// What to offer for a right-click at (px, py): the icon it hit and the menu entries.
+    fn menu_plan(&self, px: f32, py: f32) -> (Option<usize>, Vec<(usize, String)>) {
+        let hit = self.hit(px, py);
+        let Some(i) = hit else { return (None, vec![(CMD_ADD, "Add App to Dock...".into())]) };
+        let it = &self.items[i];
+        let mut e = vec![(CMD_OPEN, "Open".to_string())];
+        if it.bin {
+            e.push((CMD_EMPTY, "Empty Recycle Bin".into()));
+        } else {
+            if !it.wins.is_empty() {
+                e.push((CMD_CLOSE, "Close".into()));
+            }
+            if self.pins.contains(&it.path) {
+                e.push((CMD_REMOVE, "Remove from Dock".into()));
+            } else {
+                e.push((CMD_KEEP, "Keep in Dock".into()));
+            }
+        }
+        (Some(i), e)
+    }
+
+    fn run_cmd(&mut self, idx: Option<usize>, cmd: usize) {
+        let Some(it) = idx.and_then(|i| self.items.get(i)) else { return };
+        let path = it.path.clone();
+        match cmd {
+            CMD_OPEN => self.activate(idx.unwrap()),
+            CMD_KEEP => {
+                if !self.pins.contains(&path) {
+                    self.pins.push(path);
+                    self.save_pins();
+                    self.refresh();
+                }
+            }
+            CMD_REMOVE => {
+                self.pins.retain(|p| *p != path);
+                self.save_pins();
+                self.refresh();
+            }
+            CMD_CLOSE => unsafe {
+                for &h in &it.wins {
+                    let _ = PostMessageW(HWND(h as *mut c_void), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            },
+            CMD_EMPTY => unsafe {
+                let _ = SHEmptyRecycleBinW(None, PCWSTR::null(), 0);
+                self.refresh();
+            },
+            _ => {}
+        }
+    }
 }
 
 // ---------------------------------------------------------------- recycle bin
@@ -1041,6 +1264,38 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     d.activate(i);
                 }
             });
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let (mx, my) = xy(lp);
+            if let Some((idx, entries)) = with(|d| {
+                d.menu_open = true;
+                d.menu_plan(mx as f32, my as f32)
+            }) {
+                // The menu runs its own message loop, so nothing may stay borrowed here.
+                let cmd = show_menu(hwnd, &entries);
+                if cmd == CMD_ADD {
+                    let picked = pick_app();
+                    with(|d| {
+                        d.menu_open = false;
+                        if let Some(p) = picked {
+                            if !d.pins.contains(&p) {
+                                d.pins.push(p);
+                                d.save_pins();
+                                d.refresh();
+                            }
+                        }
+                    });
+                } else {
+                    with(|d| {
+                        d.menu_open = false;
+                        d.away = 0;
+                        d.run_cmd(idx, cmd);
+                    });
+                }
+            } else {
+                with(|d| d.menu_open = false);
+            }
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),

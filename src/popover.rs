@@ -261,8 +261,8 @@ impl Panel {
             clear.anti_alias = true;
             c.pm.fill_path(&path, &clear, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
             // No tint and no captured background: truly see-through, with only a faint sheen.
-            let tint = [232, 240, 255, 36];
-            crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), None, tint, 120, true, s);
+            let tint = [255, 255, 255, 3];
+            crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), None, tint, 40, true, s);
             // Soft specular glow in the top-left corner, like light catching curved glass.
             let (cx, cy) = (bx + 46.0 * s, by + 18.0 * s);
             if let Some(sh) = tiny_skia::RadialGradient::new(
@@ -270,7 +270,7 @@ impl Panel {
                 tiny_skia::Point::from_xy(cx, cy),
                 150.0 * s,
                 vec![
-                    tiny_skia::GradientStop::new(0.0, tiny_skia::Color::from_rgba8(255, 255, 255, 70)),
+                    tiny_skia::GradientStop::new(0.0, tiny_skia::Color::from_rgba8(255, 255, 255, 30)),
                     tiny_skia::GradientStop::new(1.0, tiny_skia::Color::from_rgba8(255, 255, 255, 0)),
                 ],
                 tiny_skia::SpreadMode::Pad,
@@ -284,6 +284,8 @@ impl Panel {
         }
 
         let none = |v: [u8; 4]| v;
+        // A soft dark copy under icons and text keeps them readable on any background.
+        let shade = |v: [u8; 4]| [0, 0, 0, (v[3] as f32 * 0.55) as u8];
 
         // ---- tile 0: Bluetooth ----
         let bt = controls::bt();
@@ -291,9 +293,10 @@ impl Panel {
         self.tile(&mut c, 0);
         let (icx, icy) = (TX + 10.0 + 18.0, ty(0) + TH / 2.0);
         c.rrect(icx - 18.0, icy - 18.0, 36.0, 36.0, 18.0, if on { BLUE } else { [255, 255, 255, 34] });
+        icons::bluetooth(&mut c, icx, icy + 0.9, on, &shade);
         icons::bluetooth(&mut c, icx, icy, on, &none);
         c.set_style(true, false);
-        c.text("Bluetooth", TX + 56.0, ty(0) + 24.0, 13.0, [255, 255, 255], 1.0, 120.0);
+        stext(&mut c, "Bluetooth", TX + 56.0, ty(0) + 24.0, 13.0, 1.0, 120.0);
         c.set_style(false, false);
         let sub = match bt {
             Bt::On => "On",
@@ -301,7 +304,7 @@ impl Panel {
             Bt::Missing => "Not available",
             Bt::Unknown => "...",
         };
-        c.text(sub, TX + 56.0, ty(0) + 41.0, 11.5, [255, 255, 255], 0.62, 120.0);
+        stext(&mut c, sub, TX + 56.0, ty(0) + 41.0, 11.5, 0.8, 120.0);
         if bt != Bt::Missing {
             let (sx, sy) = (TX + TW - 14.0 - 42.0, ty(0) + TH / 2.0 - 13.0);
             c.rrect(sx, sy, 42.0, 26.0, 13.0, if on { BLUE } else { [255, 255, 255, 50] });
@@ -315,6 +318,7 @@ impl Panel {
         let (v, muted) = self.vol.unwrap_or((0.0, false));
         let (icx, icy) = (TX + 10.0 + 18.0, ty(1) + TH / 2.0);
         c.rrect(icx - 18.0, icy - 18.0, 36.0, 36.0, 18.0, [255, 255, 255, if self.hover == Some(Hit::Mute) { 52 } else { 34 }]);
+        icons::speaker(&mut c, icx, icy + 0.9, v, muted || v <= 0.0, &shade);
         icons::speaker(&mut c, icx, icy, v, muted || v <= 0.0, &none);
         self.slider(&mut c, 1, "Volume", if muted { 0.0 } else { v }, true);
 
@@ -322,6 +326,7 @@ impl Panel {
         self.tile(&mut c, 2);
         let (icx, icy) = (TX + 10.0 + 18.0, ty(2) + TH / 2.0);
         c.rrect(icx - 18.0, icy - 18.0, 36.0, 36.0, 18.0, [255, 255, 255, 34]);
+        icons::sun(&mut c, icx, icy + 0.9, &shade);
         icons::sun(&mut c, icx, icy, &none);
         self.slider(&mut c, 2, "Brightness", self.bri.unwrap_or(0.0), self.bri.is_some());
 
@@ -331,7 +336,7 @@ impl Panel {
 
     /// A lighter glass tile with a hairline edge.
     fn tile(&self, c: &mut Ctx, i: usize) {
-        c.rrect(TX, ty(i), TW, TH, 17.0, [255, 255, 255, 38]);
+        c.rrect(TX, ty(i), TW, TH, 17.0, [255, 255, 255, 10]);
         let (x, y) = c.pt(TX + 0.5, ty(i) + 0.5);
         let s = c.s;
         if let Some(p) = rounded_rect(x, y, (TW - 1.0) * s, (TH - 1.0) * s, 16.5 * s) {
@@ -342,11 +347,11 @@ impl Panel {
     fn slider(&self, c: &mut Ctx, i: usize, title: &str, frac: f32, enabled: bool) {
         let a = if enabled { 1.0 } else { 0.4 };
         c.set_style(true, false);
-        c.text(title, TX + 56.0, ty(i) + 22.0, 13.0, [255, 255, 255], a, 120.0);
+        stext(c, title, TX + 56.0, ty(i) + 22.0, 13.0, a, 120.0);
         c.set_style(false, false);
         let label = if enabled { format!("{}%", (frac * 100.0).round() as i32) } else { "n/a".to_string() };
         let tw = c.text_width(&label, 12.0);
-        c.text(&label, TX + TW - 14.0 - tw, ty(i) + 22.0, 12.0, [255, 255, 255], 0.7 * a, tw + 8.0);
+        stext(c, &label, TX + TW - 14.0 - tw, ty(i) + 22.0, 12.0, 0.85 * a, tw + 8.0);
 
         let cy = ty(i) + 40.0;
         let len = SX1 + 8.0 - SX0;
@@ -466,4 +471,10 @@ impl Panel {
         let (lx, ly) = (px as f32 / self.scale - M, py as f32 / self.scale - M);
         lx >= SX0 - 8.0 && lx <= SX1 + 10.0 && [1usize, 2].iter().any(|&i| ly >= ty(i) + 26.0 && ly <= ty(i) + TH)
     }
+}
+
+/// Text with a soft dark shadow under it, so white text stays readable on clear glass.
+fn stext(c: &mut Ctx, t: &str, x: f32, base: f32, size: f32, alpha: f32, max_w: f32) {
+    c.text(t, x, base + 0.9, size, [0, 0, 0], alpha * 0.55, max_w);
+    c.text(t, x + 0.0, base, size, [255, 255, 255], alpha, max_w);
 }
