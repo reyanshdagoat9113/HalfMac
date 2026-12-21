@@ -679,8 +679,14 @@ impl Dock {
             let icon = self.icons.get(&it.path).and_then(|o| o.as_ref());
             draw_icon(&mut c, x, top, size, icon);
             if !it.wins.is_empty() {
+                // One dot per open window (up to three).
                 let dot = 4.0;
-                c.rrect(x + ICON * scales[i] / 2.0 - dot / 2.0, HEAD + DH - 5.0, dot, dot, dot / 2.0, [255, 255, 255, 200]);
+                let n = it.wins.len().min(3) as f32;
+                let total = n * dot + (n - 1.0) * 3.0;
+                let x0 = x + ICON * scales[i] / 2.0 - total / 2.0;
+                for k in 0..n as usize {
+                    c.rrect(x0 + k as f32 * (dot + 3.0), HEAD + DH - 5.0, dot, dot, dot / 2.0, [255, 255, 255, 200]);
+                }
             }
             rects.push([x * s, top * s, (x + size) * s, bottom * s]);
             x += size + GAP;
@@ -690,7 +696,8 @@ impl Dock {
         if let Some(i) = self.hover {
             if let (Some(it), Some(r)) = (self.items.get(i), rects.get(i)) {
                 c.set_style(true, false);
-                let tw = c.text_width(&it.name, 12.5);
+                let label = if it.wins.len() > 1 { format!("{} ({})", it.name, it.wins.len()) } else { it.name.clone() };
+                let tw = c.text_width(&label, 12.5);
                 let (lw, lh) = (tw + 24.0, 26.0);
                 let cx = (r[0] + r[2]) / 2.0 / s;
                 let lx = (cx - lw / 2.0).clamp(4.0, ww - lw - 4.0);
@@ -709,7 +716,7 @@ impl Dock {
                 if let Some(tail) = pb.finish() {
                     c.fill(&tail, [92, 94, 104, 150]);
                 }
-                c.text(&it.name, lx + 12.0, ly + 17.5, 12.5, [255, 255, 255], 1.0, tw + 8.0);
+                c.text(&label, lx + 12.0, ly + 17.5, 12.5, [255, 255, 255], 1.0, tw + 8.0);
                 c.set_style(false, false);
             }
         }
@@ -744,8 +751,12 @@ impl Dock {
     fn activate(&self, i: usize) {
         let Some(it) = self.items.get(i) else { return };
         unsafe {
-            if let Some(&h) = it.wins.first() {
-                let h = HWND(h as *mut c_void);
+            if let Some(&top) = it.wins.first() {
+                // Several windows: if one of them is already in front, bring up the one that
+                // has been waiting longest, so repeated clicks go through all of them.
+                let fg = GetForegroundWindow().0 as isize;
+                let pick = if it.wins.len() > 1 && it.wins.contains(&fg) { *it.wins.last().unwrap() } else { top };
+                let h = HWND(pick as *mut c_void);
                 if IsIconic(h).as_bool() {
                     let _ = ShowWindow(h, SW_RESTORE);
                 }
@@ -1139,11 +1150,32 @@ const CMD_ADD: usize = 5;
 const CMD_EMPTY: usize = 6;
 const CMD_AUTOSTART: usize = 7;
 const CMD_QUIT: usize = 8;
+/// Window picks in the menu are CMD_WIN + index.
+const CMD_WIN: usize = 100;
+const CMD_WIN_MAX: usize = 20;
+
+fn window_title(h: isize) -> String {
+    let mut buf = [0u16; 256];
+    let n = unsafe { GetWindowTextW(HWND(h as *mut c_void), &mut buf) } as usize;
+    let t = String::from_utf16_lossy(&buf[..n.min(255)]);
+    let t = t.replace('&', "&&");
+    if t.chars().count() > 48 {
+        format!("{}...", t.chars().take(46).collect::<String>())
+    } else if t.is_empty() {
+        "(untitled)".into()
+    } else {
+        t
+    }
+}
 
 /// A native pop-up menu at the mouse; returns the chosen command (0 = none).
 unsafe fn show_menu(hwnd: HWND, entries: &[(usize, String, bool)]) -> usize {
     let Ok(menu) = CreatePopupMenu() else { return 0 };
     for (id, text, checked) in entries {
+        if *id == 0 {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            continue;
+        }
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         let _ = AppendMenuW(menu, if *checked { MF_STRING | MF_CHECKED } else { MF_STRING }, *id, PCWSTR(wide.as_ptr()));
     }
@@ -1170,7 +1202,16 @@ impl Dock {
             );
         };
         let it = &self.items[i];
-        let mut e = vec![(CMD_OPEN, "Open".to_string(), false)];
+        let mut e: Vec<(usize, String, bool)> = Vec::new();
+        // Several windows: list each one by its title, so a window can be picked directly.
+        if it.wins.len() > 1 {
+            let fg = unsafe { GetForegroundWindow().0 as isize };
+            for (k, &h) in it.wins.iter().take(CMD_WIN_MAX).enumerate() {
+                e.push((CMD_WIN + k, window_title(h), h == fg));
+            }
+            e.push((0, String::new(), false)); // separator
+        }
+        e.push((CMD_OPEN, "Open".to_string(), false));
         if it.bin {
             e.push((CMD_EMPTY, "Empty Recycle Bin".into(), false));
         } else {
@@ -1191,6 +1232,15 @@ impl Dock {
         let path = it.path.clone();
         match cmd {
             CMD_OPEN => self.activate(idx.unwrap()),
+            c if c >= CMD_WIN && c < CMD_WIN + CMD_WIN_MAX => unsafe {
+                if let Some(&h) = it.wins.get(c - CMD_WIN) {
+                    let h = HWND(h as *mut c_void);
+                    if IsIconic(h).as_bool() {
+                        let _ = ShowWindow(h, SW_RESTORE);
+                    }
+                    let _ = SetForegroundWindow(h);
+                }
+            },
             CMD_KEEP => {
                 if !self.pins.contains(&path) {
                     self.pins.push(path);
