@@ -90,6 +90,8 @@ struct Island {
     press: Option<(usize, i32, i32)>,
     text: Option<Rc<RefCell<TextRenderer>>>,
     logo: Option<Pixmap>,
+    /// Blurred screen behind the whole window, for the acrylic look.
+    backdrop: Option<Pixmap>,
 }
 
 thread_local! {
@@ -182,8 +184,13 @@ pub fn init() -> Result<()> {
                 press: None,
                 text: crate::text::shared(),
                 logo: crate::ui::load_logo(),
+                backdrop: None,
             });
-            i.borrow_mut().as_mut().unwrap().render();
+            crate::glass::exclude_from_capture(hwnd);
+            let mut g = i.borrow_mut();
+            let is = g.as_mut().unwrap();
+            is.refresh_backdrop();
+            is.render();
         });
 
         // Drag-and-drop of files onto the island (the tray).
@@ -275,7 +282,18 @@ impl Island {
         ((self.w.pos - COLLAPSED.0 * self.scale) / ((EXPANDED.0 - COLLAPSED.0) * self.scale)).clamp(0.0, 1.0)
     }
 
+    fn refresh_backdrop(&mut self) {
+        unsafe {
+            let mut r = RECT::default();
+            let _ = GetWindowRect(self.hwnd, &mut r);
+            self.backdrop = crate::glass::backdrop(r.left, r.top, self.canvas.0, self.canvas.1, 14.0, self.scale);
+        }
+    }
+
     fn set_expanded(&mut self, expanded: bool) {
+        if expanded {
+            self.refresh_backdrop();
+        }
         let (w, h) = if expanded { EXPANDED } else { COLLAPSED };
         self.w.target = w * self.scale;
         self.h.target = h * self.scale;
@@ -415,11 +433,16 @@ impl Island {
         // Capsule while small, softer corners when big.
         let r = (h / 2.0).min(EXPANDED_RADIUS * s);
 
-        let mut paint = Paint::default();
-        paint.set_color(Color::BLACK);
-        paint.anti_alias = true;
+        // Acrylic: blurred screen + dark tint. The resting pill is nearly solid so it stays
+        // crisp; it turns more see-through as it grows.
+        let prog = self.progress();
         if let Some(path) = rounded_rect(x, y, w, h, r) {
-            pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+            let (tint, hl) = if self.backdrop.is_some() {
+                ([12, 12, 18, (238.0 - 78.0 * prog) as u8], (46.0 * prog) as u8)
+            } else {
+                ([0, 0, 0, 245], 0)
+            };
+            crate::glass::fill_glass(&mut pm, &path, (x, y, w, h), self.backdrop.as_ref(), tint, hl, false, s);
         }
         // Thin white outline, kept just inside the pill's edge.
         let ow = OUTLINE_W * s;

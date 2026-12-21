@@ -3,12 +3,16 @@
 
 mod canvas;
 mod claude;
+mod controls;
 mod draw;
+mod glass;
+mod icons;
 mod island;
 mod media;
 mod spring;
 mod text;
 mod timer;
+mod popover;
 mod topbar;
 mod tray;
 mod ui;

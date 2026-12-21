@@ -16,14 +16,14 @@ use std::mem::size_of;
 use std::ptr::null_mut;
 use std::rc::Rc;
 
-use tiny_skia::{BlendMode, Paint, Rect, Transform};
+use tiny_skia::{BlendMode, Paint, Pixmap, Rect, Transform};
 use windows::core::{w, Result, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::NetworkManagement::WiFi::*;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -38,6 +38,9 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::canvas::Canvas;
+use crate::controls::{self, Bt, WM_CONTROLS};
+use crate::draw::rounded_rect;
+use crate::icons;
 use crate::text::TextRenderer;
 use crate::ui::{arc_path, Ctx, BAR_H};
 
@@ -58,6 +61,9 @@ enum BarHit {
     Wifi,
     Battery,
     Clock,
+    Volume,
+    Bluetooth,
+    Brightness,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -87,6 +93,10 @@ struct Bar {
     wifi: Wifi,
     hover: Option<BarHit>,
     tracking: bool,
+    /// Blurred wallpaper behind the bar, for the glass capsules.
+    backdrop: Option<Pixmap>,
+    vol: Option<(f32, bool)>,
+    has_brightness: bool,
     /// Clickable areas from the last draw, in canvas pixels.
     hits: Vec<([f32; 4], BarHit)>,
 }
@@ -133,6 +143,7 @@ pub fn init() -> Result<()> {
             None,
         )?;
 
+        crate::glass::exclude_from_capture(hwnd);
         let canvas = Canvas::new(hwnd, sw, bh)?;
         let hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
 
@@ -149,6 +160,9 @@ pub fn init() -> Result<()> {
                 wifi: Wifi::None,
                 hover: None,
                 tracking: false,
+                backdrop: None,
+                vol: None,
+                has_brightness: controls::brightness().is_some(),
                 hits: Vec::new(),
             });
         });
@@ -161,6 +175,8 @@ pub fn init() -> Result<()> {
 
         with(|b| b.refresh_all());
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = crate::popover::init(hwnd);
+        controls::bt_refresh(hwnd.0 as isize);
         arm_clock(hwnd);
     }
     Ok(())
@@ -201,11 +217,22 @@ impl Bar {
             SHAppBarMessage(ABM_SETPOS, &mut abd);
             let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, abd.rc.left, abd.rc.top, sw, bh, SWP_NOACTIVATE);
         }
+        self.refresh_backdrop();
         self.render();
         crate::island::raise(); // the island must stay above the bar
     }
 
+    fn refresh_backdrop(&mut self) {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut r);
+        }
+        self.backdrop = crate::glass::backdrop(r.left, r.top, self.canvas.w, self.canvas.h, 12.0, self.scale);
+    }
+
     fn refresh_all(&mut self) {
+        self.vol = controls::volume();
+        self.refresh_backdrop();
         self.clock = format_clock();
         self.battery = read_battery();
         self.wifi = read_wifi();
@@ -261,6 +288,23 @@ impl Bar {
             cx
         });
 
+        // Quick-setting icons sit left of Wi-Fi: volume, Bluetooth, brightness.
+        let mut edge = x + 22.0;
+        let mut quick: Vec<(BarHit, f32)> = Vec::new();
+        let bt_state = controls::bt();
+        for h in [BarHit::Volume, BarHit::Bluetooth, BarHit::Brightness] {
+            let show = match h {
+                BarHit::Volume => self.vol.is_some(),
+                BarHit::Bluetooth => bt_state != Bt::Missing,
+                _ => self.has_brightness,
+            };
+            if show {
+                let cx = edge - 14.0 - 13.0;
+                edge = cx - 13.0;
+                quick.push((h, cx));
+            }
+        }
+
         // ---- clickable areas ----
         let mut hits: Vec<([f32; 4], BarHit)> = Vec::new();
         let mut area = |c: &Ctx, lx0: f32, lx1: f32, h: BarHit| {
@@ -275,6 +319,22 @@ impl Bar {
         }
         if let Some(cx) = wifi {
             area(&c, cx - 17.0, cx + 17.0, BarHit::Wifi);
+        }
+        for (h, cx) in &quick {
+            area(&c, cx - 13.0, cx + 13.0, *h);
+        }
+
+        // Glass capsules behind the left and right groups (the bar itself stays see-through).
+        c.set_style(true, false);
+        let app_w = c.text_width(&app, 13.0).min((total_w * 0.3).max(120.0));
+        c.set_style(false, false);
+        let tint = if self.backdrop.is_some() { [18, 18, 26, 78] } else { [20, 20, 28, 150] };
+        for (x0, x1) in [(8.0, 42.0 + app_w + 12.0), (edge - 12.0, total_w - 8.0)] {
+            let (px, py) = c.pt(x0, 3.5);
+            let (cw, ch) = ((x1 - x0) * s, (BAR_H - 7.0) * s);
+            if let Some(path) = rounded_rect(px, py, cw, ch, ch / 2.0) {
+                crate::glass::fill_glass(c.pm, &path, (px, py, cw, ch), self.backdrop.as_ref(), tint, 40, true, s);
+            }
         }
 
         // Hover highlight.
@@ -325,6 +385,18 @@ impl Bar {
             // Wi-Fi.
             if let Some(cx) = wifi {
                 draw_wifi(&mut c, cx, mid + 5.5 + dy, self.wifi, &col);
+            }
+
+            // Volume / Bluetooth / brightness.
+            for (h, cx) in &quick {
+                match h {
+                    BarHit::Volume => {
+                        let (v, m) = self.vol.unwrap_or((0.0, false));
+                        icons::speaker(&mut c, *cx, mid + dy, v, m, &col);
+                    }
+                    BarHit::Bluetooth => icons::bluetooth(&mut c, *cx, mid + dy, bt_state == Bt::On, &col),
+                    _ => icons::sun(&mut c, *cx, mid + dy, &col),
+                }
             }
         }
 
@@ -525,6 +597,12 @@ unsafe extern "system" fn on_foreground(
     _thread: u32,
     _time: u32,
 ) {
+    // Our own panel taking focus shouldn't rename the "current app".
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == GetCurrentProcessId() {
+        return;
+    }
     let name = app_name(hwnd);
     with(|b| {
         if b.app != name {
@@ -562,6 +640,7 @@ fn click(h: BarHit) {
         BarHit::Clock => win_key(Some(VK_N.0 as u8)),
         BarHit::Wifi => open("ms-availablenetworks:"),
         BarHit::Battery => open("ms-settings:batterysaver"),
+        BarHit::Volume | BarHit::Bluetooth | BarHit::Brightness => crate::popover::toggle(),
     }
 }
 
@@ -587,6 +666,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let h = b.hit_test(mx, my);
                 if h != b.hover {
                     b.hover = h;
+                    if h == Some(BarHit::Volume) {
+                        b.vol = controls::volume();
+                    }
                     b.render();
                 }
             });
@@ -607,6 +689,30 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 click(h);
             }
             crate::island::raise();
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = (wp.0 >> 16) as i16 as f32 / 120.0;
+            with(|b| match b.hover {
+                Some(BarHit::Volume) => {
+                    let (v, _) = b.vol.unwrap_or((0.0, false));
+                    let nv = (v + delta * 0.04).clamp(0.0, 1.0);
+                    controls::set_volume(nv);
+                    b.vol = Some((nv, false));
+                    b.render();
+                }
+                Some(BarHit::Brightness) => {
+                    if let Some(v) = controls::brightness() {
+                        controls::set_brightness((v + delta * 0.05).clamp(0.0, 1.0));
+                    }
+                }
+                _ => {}
+            });
+            LRESULT(0)
+        }
+        m if m == WM_CONTROLS => {
+            with(|b| b.render());
+            crate::popover::on_controls();
             LRESULT(0)
         }
         // Clicking the bar must not activate it or lift it above the island.
