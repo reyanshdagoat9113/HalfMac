@@ -46,17 +46,17 @@ use crate::text::TextRenderer;
 use crate::ui::Ctx;
 
 // ---- look (dp) ----
-const ICON: f32 = 54.0; // resting icon size
-const GAP: f32 = 7.0; // icons sit close together, like the Mac
+const ICON: f32 = 46.0; // resting icon size
+const GAP: f32 = 13.0; // breathing room between icons
 const PADX: f32 = 12.0;
-const PADY: f32 = 6.0; // the dock is only a little taller than its icons
+const PADY: f32 = 10.0; // keeps the dock the same height as before (66 dp)
 const BODY_R: f32 = 24.0;
 const SEP_EXTRA: f32 = 2.0 * GAP; // room for the divider before the Recycle Bin
 const HEAD: f32 = 64.0; // room above the dock for magnified icons and the name label
 const BOTTOM: f32 = 10.0; // gap under the dock
 const SIDE: f32 = 80.0; // extra width each side for magnification
 const MAG: f32 = 0.32; // extra size at the mouse (0.32 = 32% bigger)
-const REACH: f32 = 110.0; // how far the magnification spreads
+const REACH: f32 = 120.0; // how far the magnification spreads
 const DH: f32 = ICON + 2.0 * PADY;
 
 const WM_APPBAR: u32 = WM_APP + 5;
@@ -554,15 +554,15 @@ impl Dock {
 fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, backdrop: Option<&Pixmap>, x: f32, y: f32, w: f32, h: f32, s: f32) {
     let id = Transform::identity();
     // Blurred wallpaper + a light milky tint. Without the capture, fake the frost with a stronger tint.
-    let tint = if backdrop.is_some() { [255, 255, 255, 50] } else { [232, 238, 250, 96] };
+    let tint = if backdrop.is_some() { [255, 255, 255, 22] } else { [232, 238, 250, 60] };
     crate::glass::fill_glass(pm, path, (x, y, w, h), backdrop, tint, 0, false, s);
     // Sheen: brighter at the top, fading toward the bottom.
-    fill_vgrad(pm, path, y, y + h, [255, 255, 255, 54], [255, 255, 255, 6]);
+    fill_vgrad(pm, path, y, y + h, [255, 255, 255, 34], [255, 255, 255, 3]);
     // Bounce light inside the bottom edge.
     if let Some(sh) = LinearGradient::new(
         Point::from_xy(x, y + h),
         Point::from_xy(x, y + h * 0.6),
-        vec![GradientStop::new(0.0, Color::from_rgba8(235, 242, 255, 46)), GradientStop::new(1.0, Color::from_rgba8(235, 242, 255, 0))],
+        vec![GradientStop::new(0.0, Color::from_rgba8(235, 242, 255, 30)), GradientStop::new(1.0, Color::from_rgba8(235, 242, 255, 0))],
         SpreadMode::Pad,
         id,
     ) {
