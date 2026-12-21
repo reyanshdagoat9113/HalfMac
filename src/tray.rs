@@ -20,11 +20,11 @@ use crate::ui::{Ctx, Hit, ACCENT};
 
 const MAX_ITEMS: usize = 12;
 const VISIBLE: usize = 4;
-const CHIP: f32 = 36.0;
-const CHIP_X: f32 = 12.0;
-const CHIP_Y: f32 = 14.0;
-const CHIP_STEP: f32 = 42.0;
-const CLEAR: (f32, f32) = (196.0, 32.0);
+const CHIP: f32 = 44.0;
+const CHIP_X: f32 = 20.0;
+const CHIP_Y: f32 = 22.0;
+const CHIP_STEP: f32 = 50.0;
+const CLEAR: (f32, f32) = (246.0, 44.0);
 
 pub struct Item {
     pub path: String,
@@ -86,7 +86,7 @@ pub fn hit(t: &Tray, lx: f32, ly: f32) -> Option<Hit> {
             return Some(Hit::Tray(i));
         }
     }
-    if !t.items.is_empty() && ((lx - CLEAR.0).powi(2) + (ly - CLEAR.1).powi(2)).sqrt() <= 10.0 {
+    if !t.items.is_empty() && ((lx - CLEAR.0).powi(2) + (ly - CLEAR.1).powi(2)).sqrt() <= 13.0 {
         return Some(Hit::TrayClear);
     }
     None
@@ -94,47 +94,47 @@ pub fn hit(t: &Tray, lx: f32, ly: f32) -> Option<Hit> {
 
 pub fn draw(c: &mut Ctx, t: &Tray, hover: Option<Hit>, drag_over: bool) {
     if t.items.is_empty() {
-        if c.fits(52.0) {
+        if c.fits(74.0) {
             let a = if drag_over { 200 } else { 60 };
-            let (x, y) = c.pt(12.0, 12.0);
+            let (x, y) = c.pt(18.0, 14.0);
             let s = c.s;
-            if let Some(p) = crate::draw::rounded_rect(x, y, 188.0 * s, 40.0 * s, 12.0 * s) {
+            if let Some(p) = crate::draw::rounded_rect(x, y, 240.0 * s, 60.0 * s, 16.0 * s) {
                 let col = if drag_over { [ACCENT[0], ACCENT[1], ACCENT[2], a] } else { [255, 255, 255, a] };
-                c.stroke(&p, 1.2, col, true);
+                c.stroke(&p, 1.3, col, true);
             }
             let msg = if drag_over { "Release to add" } else { "Drop files here" };
-            c.text_c(msg, 106.0, 36.0, 12.0, [255, 255, 255], if drag_over { 0.95 } else { 0.5 });
+            c.text_c(msg, 138.0, 49.0, 14.0, [255, 255, 255], if drag_over { 0.95 } else { 0.5 });
         }
         return;
     }
 
-    if !c.fits(50.0) {
+    if !c.fits(CHIP_Y + CHIP) {
         return;
     }
     for (i, it) in t.items.iter().take(VISIBLE).enumerate() {
         let x = CHIP_X + CHIP_STEP * i as f32;
         let lift = if hover == Some(Hit::Tray(i)) { 18 } else { 0 };
         let col = [it.color[0].saturating_add(lift), it.color[1].saturating_add(lift), it.color[2].saturating_add(lift), 255];
-        c.rrect(x, CHIP_Y, CHIP, CHIP, 9.0, col);
-        let size = if it.label.len() > 3 { 9.0 } else { 10.5 };
-        c.text_c(&it.label, x + CHIP / 2.0, CHIP_Y + CHIP / 2.0 + 3.6, size, [255, 255, 255], 0.95);
+        c.rrect(x, CHIP_Y, CHIP, CHIP, 12.0, col);
+        let size = if it.label.len() > 3 { 10.5 } else { 12.0 };
+        c.text_c(&it.label, x + CHIP / 2.0, CHIP_Y + CHIP / 2.0 + 4.3, size, [255, 255, 255], 0.95);
     }
     if t.items.len() > VISIBLE {
         let more = format!("+{}", t.items.len() - VISIBLE);
-        c.text(&more, CHIP_X + CHIP_STEP * VISIBLE as f32 - 4.0, 36.0, 12.0, [170, 170, 175], 1.0, 18.0);
+        c.text(&more, CHIP_X + CHIP_STEP * VISIBLE as f32 + 2.0, 49.0, 13.0, [170, 170, 175], 1.0, 24.0);
     }
 
     // Clear-all button: a small "x".
     let a = if hover == Some(Hit::TrayClear) { 255 } else { 140 };
     let (cx, cy) = c.pt(CLEAR.0, CLEAR.1);
-    let r = 3.5 * c.s;
+    let r = 4.0 * c.s;
     let mut pb = tiny_skia::PathBuilder::new();
     pb.move_to(cx - r, cy - r);
     pb.line_to(cx + r, cy + r);
     pb.move_to(cx + r, cy - r);
     pb.line_to(cx - r, cy + r);
     if let Some(p) = pb.finish() {
-        c.stroke(&p, 1.6, [210, 210, 215, a], false);
+        c.stroke(&p, 1.7, [210, 210, 215, a], false);
     }
 }
 

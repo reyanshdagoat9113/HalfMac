@@ -27,7 +27,9 @@ use crate::ui::{Ctx, Hit, ACCENT};
 
 pub const WM_USAGE: u32 = WM_APP + 2;
 
-const BTN: (f32, f32, f32) = (12.0, 12.0, 40.0); // x, y, size (dp)
+const BTN: (f32, f32, f32) = (18.0, 18.0, 52.0); // x, y, size (dp)
+const TEXT_X: f32 = 84.0;
+const TEXT_W: f32 = 176.0;
 const POLL: Duration = Duration::from_secs(300);
 const MIN_GAP: Duration = Duration::from_secs(30);
 
@@ -108,31 +110,31 @@ fn row(c: &mut Ctx, label: &str, win: Option<Window>, base: f32) {
         None => format!("{label}  no data"),
     };
     if c.fits(base + 3.0) {
-        c.text(&line, 60.0, base, 11.0, [235, 235, 240], 1.0, 148.0);
+        c.text(&line, TEXT_X, base, 12.0, [235, 235, 240], 1.0, TEXT_W);
     }
-    if c.fits(base + 9.0) {
-        c.rrect(60.0, base + 4.0, 148.0, 4.0, 2.0, [255, 255, 255, 30]);
+    if c.fits(base + 12.0) {
+        c.rrect(TEXT_X, base + 6.0, TEXT_W, 5.0, 2.5, [255, 255, 255, 30]);
         if let Some(w) = win {
             let f = (w.pct / 100.0).clamp(0.02, 1.0);
-            c.rrect(60.0, base + 4.0, 148.0 * f, 4.0, 2.0, bar_color(w.pct));
+            c.rrect(TEXT_X, base + 6.0, TEXT_W * f, 5.0, 2.5, bar_color(w.pct));
         }
     }
 }
 
 pub fn draw(c: &mut Ctx, u: &LimitState, hover: Option<Hit>) {
     // Launch button.
-    if c.fits(52.0) {
+    if c.fits(BTN.1 + BTN.2) {
         let lift = if hover == Some(Hit::Claude) { 30 } else { 0 };
-        c.rrect(BTN.0, BTN.1, BTN.2, BTN.2, 10.0, [58 + lift, 40 + lift / 2, 34 + lift / 2, 255]);
-        c.logo(BTN.0 + 7.0, BTN.1 + 7.0, 26.0, 1.0);
+        c.rrect(BTN.0, BTN.1, BTN.2, BTN.2, 13.0, [58 + lift, 40 + lift / 2, 34 + lift / 2, 255]);
+        c.logo(BTN.0 + 9.0, BTN.1 + 9.0, 34.0, 1.0);
     }
 
     let message = |c: &mut Ctx, title: &str, sub: &str| {
-        if c.fits(28.0) {
-            c.text(title, 60.0, 26.0, 13.0, [255, 255, 255], 1.0, 148.0);
+        if c.fits(44.0) {
+            c.text(title, TEXT_X, 40.0, 14.0, [255, 255, 255], 1.0, TEXT_W);
         }
-        if c.fits(42.0) {
-            c.text(sub, 60.0, 42.0, 11.0, [160, 160, 165], 1.0, 148.0);
+        if c.fits(62.0) {
+            c.text(sub, TEXT_X, 58.0, 12.0, [160, 160, 165], 1.0, TEXT_W);
         }
     };
 
@@ -142,8 +144,8 @@ pub fn draw(c: &mut Ctx, u: &LimitState, hover: Option<Hit>) {
         LimitState::Expired => message(c, "Login expired", "Open Claude Code to renew"),
         LimitState::Error(e) => message(c, "Couldn't read limits", e),
         LimitState::Ok { five_hour, week } => {
-            row(c, "5h", *five_hour, 22.0);
-            row(c, "Week", *week, 43.0);
+            row(c, "5h", *five_hour, 31.0);
+            row(c, "Week", *week, 59.0);
         }
     }
 }

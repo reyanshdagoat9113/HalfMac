@@ -39,15 +39,18 @@ use crate::spring::Spring;
 use crate::text::TextRenderer;
 use crate::timer::{self, Timer};
 use crate::tray::{self, Tray};
-use crate::ui::{draw_nav, nav_hit, pause_icon, play_icon, skip_icon, Ctx, Hit, ACCENT};
+use crate::ui::{draw_nav, nav_hit, pause_icon, play_icon, skip_icon, Ctx, Hit, ACCENT, PILL_H, PILL_W};
 
 // Sizes in device-independent pixels (multiplied by the DPI scale at runtime).
-const CANVAS_W: f32 = 300.0;
-const CANVAS_H: f32 = 90.0;
+const CANVAS_W: f32 = PILL_W + 40.0;
+const CANVAS_H: f32 = PILL_H + 36.0;
 const TOP_MARGIN: f32 = 6.0;
-const COLLAPSED: (f32, f32) = (84.0, 22.0);
-const EXPANDED: (f32, f32) = (240.0, 64.0);
-const EXPANDED_RADIUS: f32 = 20.0;
+const COLLAPSED: (f32, f32) = (72.0, 20.0);
+const EXPANDED: (f32, f32) = (PILL_W, PILL_H);
+const EXPANDED_RADIUS: f32 = 22.0;
+/// Thin white outline around the pill (dp, alpha 0-255).
+const OUTLINE_W: f32 = 1.0;
+const OUTLINE_A: u8 = 180;
 
 const TIMER_ANIM: usize = 1;
 const TIMER_CLOCK: usize = 2;
@@ -338,7 +341,7 @@ impl Island {
         }
         match self.page {
             0 if self.media.active => {
-                (0..3).find(|&i| (lx - media_btn_x(i)).abs() <= 14.0 && (ly - 50.0).abs() <= 11.0).map(Hit::Media)
+                (0..3).find(|&i| (lx - media_btn_x(i)).abs() <= 17.0 && (ly - BTN_Y).abs() <= 13.0).map(Hit::Media)
             }
             1 => timer::hit(lx, ly),
             2 => tray::hit(&self.tray, lx, ly),
@@ -401,6 +404,15 @@ impl Island {
         if let Some(path) = rounded_rect(x, y, w, h, r) {
             pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
         }
+        // Thin white outline, kept just inside the pill's edge.
+        let ow = OUTLINE_W * s;
+        if let Some(path) = rounded_rect(x + ow / 2.0, y + ow / 2.0, w - ow, h - ow, (r - ow / 2.0).max(0.0)) {
+            let mut op = Paint::default();
+            op.set_color_rgba8(255, 255, 255, OUTLINE_A);
+            op.anti_alias = true;
+            let stroke = tiny_skia::Stroke { width: ow, ..Default::default() };
+            pm.stroke_path(&path, &op, &stroke, Transform::identity(), None);
+        }
 
         let progress = self.progress();
         let view = View {
@@ -454,8 +466,14 @@ impl Island {
     }
 }
 
+// Media page layout (dp).
+const ART: (f32, f32, f32) = (18.0, 18.0, 52.0); // x, y, size
+const TEXT_X: f32 = 84.0;
+const TEXT_W: f32 = PILL_W - 32.0 - 8.0 - TEXT_X; // up to the tab column
+const BTN_Y: f32 = 71.0;
+
 fn media_btn_x(i: usize) -> f32 {
-    134.0 + [-34.0, 0.0, 34.0][i]
+    TEXT_X + TEXT_W / 2.0 + [-42.0, 0.0, 42.0][i]
 }
 
 // ---------------------------------------------------------------- drawing
@@ -482,7 +500,7 @@ fn draw_content(c: &mut Ctx, v: &View) {
             let (label, col) = if v.timer.done { ("Done".to_string(), ACCENT) } else { (v.timer.label(), [255, 255, 255]) };
             c.text_c(&label, cx, cy + 4.0, 11.0, col, 1.0);
         } else if v.media.playing {
-            c.rrect(10.0, cy - 3.0, 6.0, 6.0, 3.0, [52, 199, 89, 255]);
+            c.rrect(9.0, cy - 3.0, 6.0, 6.0, 3.0, [52, 199, 89, 255]);
         }
         c.fade = fade;
     }
@@ -503,15 +521,15 @@ fn draw_content(c: &mut Ctx, v: &View) {
 fn draw_media(c: &mut Ctx, v: &View) {
     let m = v.media;
     if !(m.active && !m.title.is_empty()) {
-        c.text("Nothing playing", 16.0, 28.0, 14.0, [255, 255, 255], 0.55, 200.0);
+        c.text("Nothing playing", 22.0, 50.0, 16.0, [255, 255, 255], 0.55, 230.0);
         return;
     }
 
     // Album art (rounded square), or a gray placeholder.
-    if c.fits(52.0) {
-        let (ax, ay) = c.pt(12.0, 12.0);
-        let side = 40.0 * c.s;
-        if let Some(path) = rounded_rect(ax, ay, side, side, 8.0 * c.s) {
+    if c.fits(ART.1 + ART.2) {
+        let (ax, ay) = c.pt(ART.0, ART.1);
+        let side = ART.2 * c.s;
+        if let Some(path) = rounded_rect(ax, ay, side, side, 10.0 * c.s) {
             let mut p = Paint::default();
             p.anti_alias = true;
             match v.art {
@@ -531,24 +549,25 @@ fn draw_media(c: &mut Ctx, v: &View) {
         }
     }
 
-    if c.fits(28.0) {
-        c.text(&m.title, 60.0, 24.0, 13.0, [255, 255, 255], 1.0, 148.0);
+    if c.fits(38.0) {
+        c.text(&m.title, TEXT_X, 33.0, 15.0, [255, 255, 255], 1.0, TEXT_W);
     }
-    if !m.artist.is_empty() && c.fits(42.0) {
-        c.text(&m.artist, 60.0, 38.0, 11.0, [160, 160, 165], 1.0, 148.0);
+    if !m.artist.is_empty() && c.fits(56.0) {
+        c.text(&m.artist, TEXT_X, 51.0, 12.0, [160, 160, 165], 1.0, TEXT_W);
     }
 
-    if c.fits(60.0) {
+    if c.fits(BTN_Y + 14.0) {
         for i in 0..3 {
-            let (cx, cy) = c.pt(media_btn_x(i), 50.0);
+            let (cx, cy) = c.pt(media_btn_x(i), BTN_Y);
             if v.hover == Some(Hit::Media(i)) {
-                c.rrect(media_btn_x(i) - 14.0, 39.0, 28.0, 22.0, 7.0, [255, 255, 255, 40]);
+                c.rrect(media_btn_x(i) - 17.0, BTN_Y - 13.0, 34.0, 26.0, 9.0, [255, 255, 255, 40]);
             }
+            let k = c.s * 1.15;
             let icon = match i {
-                0 => skip_icon(cx, cy, c.s, true),
-                1 if m.playing => pause_icon(cx, cy, c.s),
-                1 => play_icon(cx, cy, c.s),
-                _ => skip_icon(cx, cy, c.s, false),
+                0 => skip_icon(cx, cy, k, true),
+                1 if m.playing => pause_icon(cx, cy, k),
+                1 => play_icon(cx, cy, k),
+                _ => skip_icon(cx, cy, k, false),
             };
             if let Some(p) = icon {
                 c.fill(&p, [255, 255, 255, 255]);

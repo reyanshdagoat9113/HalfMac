@@ -14,7 +14,7 @@ cargo run --release
 
 Hover the island to expand it. Right-click it to quit.
 
-Four pages. Switch with the mouse wheel, or click the tab icons on the right edge (each is a full-height 24x16 dp button).
+Four pages. Switch with the mouse wheel, or click the tab icons on the right edge (each is a full-height 32x19 dp button).
 
 | Page | What it does |
 |---|---|
