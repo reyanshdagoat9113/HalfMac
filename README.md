@@ -20,13 +20,9 @@ they stay readable on bright wallpapers), with the island floating in its exact 
 - Left: a logo button (opens Start) and the name of the app in front.
 - Right: volume, Bluetooth and brightness icons, Wi-Fi (signal bars), battery (turns green charging, red when low) and the date/time. Click them to open
   the Windows network panel, battery settings, or notification center.
-- Liquid glass: the left and right groups sit on frosted capsules (the screen behind is captured, blurred, tinted,
-  with a bright rim). Scroll on the volume or brightness icon to change it; click any of the three to open the
-  quick-settings panel (Bluetooth switch, volume and brightness sliders; Esc or a click outside closes it).
+- Click the volume, Bluetooth or brightness icon to open the quick-settings panel (Bluetooth switch, volume and
+  brightness sliders; Esc or a click outside closes it). Scroll on the volume or brightness icon to change it.
   Brightness only works on laptop screens (external monitors don't expose it) and the icon is hidden otherwise.
-- The up-arrow at the left of the right group drops down your tray apps right below it (read from Windows'
-  notification-icon list, shown with each app's own icon). Click one to start / bring forward that app. Windows
-  doesn't allow showing other apps' live tray icons or menus, so this is the closest it gets.
 - The island uses the same acrylic glass: nearly solid while resting, more see-through when expanded.
 - It reserves its own strip, so maximized windows stop below it. It hides (together with the island) while a
   fullscreen app is in front, and gives the space back when you quit.
@@ -69,7 +65,6 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 | `src/topbar.rs` | Top bar: app name, Wi-Fi, battery, clock |
 | `src/glass.rs` | Glass look: capture, blur, tint, rim |
 | `src/controls.rs` | Volume, brightness, Bluetooth |
-| `src/traypanel.rs` | Tray drop-down under the arrow |
 | `src/popover.rs` | Quick-settings panel |
 | `src/icons.rs` | Speaker, sun, Bluetooth icons |
 | `src/canvas.rs` | Pixel buffer for layered windows |

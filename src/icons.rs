@@ -84,15 +84,3 @@ pub fn bluetooth(c: &mut Ctx, cx: f32, cy: f32, on: bool, col: Col) {
     }
 }
 
-/// Small upward chevron: opens the tray overflow.
-pub fn chevron(c: &mut Ctx, cx: f32, cy: f32, col: Col) {
-    let s = c.s;
-    let (px, py) = c.pt(cx, cy);
-    let mut pb = PathBuilder::new();
-    pb.move_to(px - 4.5 * s, py + 2.0 * s);
-    pb.line_to(px, py - 2.5 * s);
-    pb.line_to(px + 4.5 * s, py + 2.0 * s);
-    if let Some(p) = pb.finish() {
-        c.stroke(&p, 1.6, col([255, 255, 255, 235]), false);
-    }
-}
