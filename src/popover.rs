@@ -255,6 +255,11 @@ impl Panel {
         }
         let (bx, by) = c.pt(0.0, 0.0);
         if let Some(path) = rounded_rect(bx, by, BODY_W * s, BODY_H * s, 24.0 * s) {
+            // The shadow was painted under the body too, which is the dark tint: cut it out.
+            let mut clear = tiny_skia::Paint::default();
+            clear.blend_mode = tiny_skia::BlendMode::Clear;
+            clear.anti_alias = true;
+            c.pm.fill_path(&path, &clear, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
             // No tint and no captured background: truly see-through, with only a faint sheen.
             let tint = [255, 255, 255, 8];
             crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), None, tint, 70, true, s);
