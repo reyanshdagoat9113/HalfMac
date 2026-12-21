@@ -32,7 +32,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::claude::{self, Usage, WM_USAGE};
+use crate::claude::{self, LimitState, WM_USAGE};
 use crate::draw::rounded_rect;
 use crate::media::{self, Cmd, MediaInfo, WM_MEDIA};
 use crate::spring::Spring;
@@ -77,7 +77,7 @@ struct Island {
     art: Option<Pixmap>,
     timer: Timer,
     tray: Tray,
-    usage: Usage,
+    usage: LimitState,
     // interaction state
     alert_at: Option<Instant>,
     drag_in: bool,
@@ -168,7 +168,7 @@ pub fn run() -> Result<()> {
                 art: None,
                 timer: Timer::new(),
                 tray: Tray::new(),
-                usage: Usage::default(),
+                usage: LimitState::Loading,
                 alert_at: None,
                 drag_in: false,
                 dragging_out: false,
@@ -257,6 +257,9 @@ impl Island {
         let (w, h) = if expanded { EXPANDED } else { COLLAPSED };
         self.w.target = w * self.scale;
         self.h.target = h * self.scale;
+        if expanded && self.page == 3 {
+            claude::refresh();
+        }
         if !self.anim_on {
             unsafe { SetTimer(self.hwnd, TIMER_ANIM, FRAME_MS, None) };
             self.anim_on = true;
@@ -352,6 +355,9 @@ impl Island {
     fn set_page(&mut self, p: usize) {
         self.page = p % PAGES;
         self.hover = None;
+        if self.page == 3 {
+            claude::refresh();
+        }
         self.render();
     }
 
@@ -457,7 +463,7 @@ struct View<'a> {
     art: Option<&'a Pixmap>,
     timer: &'a Timer,
     tray: &'a Tray,
-    usage: &'a Usage,
+    usage: &'a LimitState,
     page: usize,
     hover: Option<Hit>,
     drag_in: bool,
@@ -696,9 +702,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_USAGE => {
             with(|is| {
                 is.usage = claude::latest();
-                if is.page == 3 || is.progress() < 1.0 {
-                    is.render();
-                }
+                is.render();
             });
             LRESULT(0)
         }

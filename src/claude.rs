@@ -1,22 +1,24 @@
-//! Claude page: a launch button plus Claude Code usage read from its local log files.
+//! Claude page: a launch button plus your real 5-hour and weekly usage limits.
 //!
-//! Usage is counted from `~/.claude/projects/**/*.jsonl` (input + output + cache-write
-//! tokens per message). There is no exact plan limit available locally, so the bar compares
-//! the current 5-hour block with your biggest block in the last 30 days.
+//! Numbers come from Anthropic's usage endpoint (the one behind Claude's Usage page), using
+//! the sign-in token Claude Code already keeps in `~/.claude/.credentials.json`.
+//! - Read-only: one GET request. The token is only held in memory for that request.
+//! - We never refresh the token ourselves (that could sign Claude Code out). If it has
+//!   expired, the page says so; using Claude Code once renews it.
+//! - The endpoint is unofficial, so it may change. Failures show the HTTP status.
 //!
-//! Cost: a background thread wakes once a minute, reads only the bytes appended to log
-//! files since last time, and keeps per-minute token sums (a few KB of RAM).
+//! Cost: a background thread asks every 5 minutes, and again when you open this page
+//! (never more than once per 30 s). Native WinHTTP, no extra libraries.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::File;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::ffi::c_void;
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use windows::core::w;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOWNORMAL, WM_APP};
@@ -25,29 +27,40 @@ use crate::ui::{spark_icon, Ctx, Hit, ACCENT};
 
 pub const WM_USAGE: u32 = WM_APP + 2;
 
-const BLOCK_SECS: u64 = 5 * 3600;
-const HISTORY_SECS: u64 = 30 * 86400;
-const WEEK_SECS: u64 = 7 * 86400;
 const BTN: (f32, f32, f32) = (12.0, 12.0, 40.0); // x, y, size (dp)
+const POLL: Duration = Duration::from_secs(300);
+const MIN_GAP: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Default, PartialEq)]
-pub struct Usage {
-    /// Any usage found at all?
-    pub found: bool,
-    /// Tokens in the current 5-hour block (0 if none is active).
-    pub block_tokens: u64,
-    /// Seconds until the current block ends, if one is active.
-    pub block_left: Option<u64>,
-    /// Biggest block in the history window (for the bar).
-    pub max_block: u64,
-    pub week_tokens: u64,
+/// One usage window: percent used (0-100) and when it resets (epoch seconds).
+#[derive(Clone, Copy, PartialEq)]
+pub struct Window {
+    pub pct: f32,
+    pub resets_at: u64,
 }
 
-static LATEST: Mutex<Usage> =
-    Mutex::new(Usage { found: false, block_tokens: 0, block_left: None, max_block: 0, week_tokens: 0 });
+#[derive(Clone, PartialEq)]
+pub enum LimitState {
+    Loading,
+    /// No Claude Code credentials file on this PC.
+    NoLogin,
+    /// Token expired; Claude Code renews it when used.
+    Expired,
+    Error(String),
+    Ok { five_hour: Option<Window>, week: Option<Window> },
+}
 
-pub fn latest() -> Usage {
-    LATEST.lock().map(|g| g.clone()).unwrap_or_default()
+static LATEST: Mutex<LimitState> = Mutex::new(LimitState::Loading);
+static REFRESH: OnceLock<Sender<()>> = OnceLock::new();
+
+pub fn latest() -> LimitState {
+    LATEST.lock().map(|g| g.clone()).unwrap_or(LimitState::Loading)
+}
+
+/// Ask for a fresh reading (rate-limited in the background thread).
+pub fn refresh() {
+    if let Some(tx) = REFRESH.get() {
+        let _ = tx.send(());
+    }
 }
 
 /// Open the Claude desktop app (falls back to the website).
@@ -66,20 +79,47 @@ pub fn hit(lx: f32, ly: f32) -> Option<Hit> {
     (lx >= BTN.0 && lx <= BTN.0 + BTN.2 && ly >= BTN.1 && ly <= BTN.1 + BTN.2).then_some(Hit::Claude)
 }
 
-fn fmt_tokens(n: u64) -> String {
-    match n {
-        0..=999 => n.to_string(),
-        1_000..=999_999 => format!("{}k", n / 1000),
-        _ => format!("{:.1}M", n as f64 / 1e6),
+fn fmt_left(secs: u64) -> String {
+    let (d, h, m) = (secs / 86400, secs / 3600 % 24, secs / 60 % 60);
+    if d > 0 {
+        format!("{d}d {h}h")
+    } else if h > 0 {
+        format!("{h}h {m}m")
+    } else {
+        format!("{m}m")
     }
 }
 
-fn fmt_left(secs: u64) -> String {
-    let (h, m) = (secs / 3600, secs / 60 % 60);
-    if h > 0 { format!("{h}h {m}m") } else { format!("{m}m") }
+fn bar_color(pct: f32) -> [u8; 4] {
+    if pct >= 90.0 {
+        [255, 69, 58, 255]
+    } else if pct >= 75.0 {
+        [255, 159, 10, 255]
+    } else {
+        [ACCENT[0], ACCENT[1], ACCENT[2], 255]
+    }
 }
 
-pub fn draw(c: &mut Ctx, u: &Usage, hover: Option<Hit>) {
+/// "5h  37%  ·  resets in 2h 13m" plus a bar, at baseline `base` dp.
+fn row(c: &mut Ctx, label: &str, win: Option<Window>, base: f32) {
+    let t = now();
+    let line = match win {
+        Some(w) => format!("{label}  {:.0}%  ·  resets in {}", w.pct, fmt_left(w.resets_at.saturating_sub(t))),
+        None => format!("{label}  no data"),
+    };
+    if c.fits(base + 3.0) {
+        c.text(&line, 60.0, base, 11.0, [235, 235, 240], 1.0, 148.0);
+    }
+    if c.fits(base + 9.0) {
+        c.rrect(60.0, base + 4.0, 148.0, 4.0, 2.0, [255, 255, 255, 30]);
+        if let Some(w) = win {
+            let f = (w.pct / 100.0).clamp(0.02, 1.0);
+            c.rrect(60.0, base + 4.0, 148.0 * f, 4.0, 2.0, bar_color(w.pct));
+        }
+    }
+}
+
+pub fn draw(c: &mut Ctx, u: &LimitState, hover: Option<Hit>) {
     // Launch button.
     if c.fits(52.0) {
         let lift = if hover == Some(Hit::Claude) { 30 } else { 0 };
@@ -90,55 +130,57 @@ pub fn draw(c: &mut Ctx, u: &Usage, hover: Option<Hit>) {
         }
     }
 
-    let (title, sub) = if !u.found {
-        ("No Claude Code usage".to_string(), "Run Claude Code to see it here".to_string())
-    } else if let Some(left) = u.block_left {
-        (
-            format!("{} tokens · 5h block", fmt_tokens(u.block_tokens)),
-            format!("resets in {} · week {}", fmt_left(left), fmt_tokens(u.week_tokens)),
-        )
-    } else {
-        ("No active 5h block".to_string(), format!("week {}", fmt_tokens(u.week_tokens)))
+    let message = |c: &mut Ctx, title: &str, sub: &str| {
+        if c.fits(28.0) {
+            c.text(title, 60.0, 26.0, 13.0, [255, 255, 255], 1.0, 148.0);
+        }
+        if c.fits(42.0) {
+            c.text(sub, 60.0, 42.0, 11.0, [160, 160, 165], 1.0, 148.0);
+        }
     };
-    if c.fits(28.0) {
-        c.text(&title, 60.0, 24.0, 13.0, [255, 255, 255], 1.0, 148.0);
-    }
-    if c.fits(42.0) {
-        c.text(&sub, 60.0, 38.0, 11.0, [160, 160, 165], 1.0, 148.0);
-    }
 
-    // Bar: current block vs your biggest block.
-    if c.fits(52.0) {
-        c.rrect(60.0, 46.0, 148.0, 4.0, 2.0, [255, 255, 255, 30]);
-        if u.found && u.max_block > 0 && u.block_left.is_some() {
-            let f = (u.block_tokens as f32 / u.max_block as f32).clamp(0.02, 1.0);
-            c.rrect(60.0, 46.0, 148.0 * f, 4.0, 2.0, [ACCENT[0], ACCENT[1], ACCENT[2], 255]);
+    match u {
+        LimitState::Loading => message(c, "Checking limits…", ""),
+        LimitState::NoLogin => message(c, "Not signed in", "Run Claude Code once to sign in"),
+        LimitState::Expired => message(c, "Login expired", "Use Claude Code once to renew"),
+        LimitState::Error(e) => message(c, "Couldn't read limits", e),
+        LimitState::Ok { five_hour, week } => {
+            row(c, "5h", *five_hour, 22.0);
+            row(c, "Week", *week, 43.0);
         }
     }
 }
 
-// ------------------------------------------------------------------ scanning
+// ------------------------------------------------------------------ fetching
 
 pub fn start(hwnd: isize) {
+    let (tx, rx) = channel();
+    let _ = REFRESH.set(tx);
     std::thread::spawn(move || {
         unsafe {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         }
-        let mut scanner = Scanner::new();
-        let mut last = Usage::default();
+        let mut last = LimitState::Loading;
         loop {
-            scanner.scan();
-            let u = scanner.summary(now());
-            if u != last {
+            let started = Instant::now();
+            let state = fetch_state();
+            if state != last {
                 if let Ok(mut g) = LATEST.lock() {
-                    *g = u.clone();
+                    *g = state.clone();
                 }
-                last = u;
+                last = state;
                 unsafe {
                     let _ = PostMessageW(HWND(hwnd as *mut _), WM_USAGE, WPARAM(0), LPARAM(0));
                 }
             }
-            std::thread::sleep(Duration::from_secs(60));
+            // Sleep until the next poll, or until the island asks for a refresh.
+            if rx.recv_timeout(POLL).is_ok() {
+                let since = started.elapsed();
+                if since < MIN_GAP {
+                    std::thread::sleep(MIN_GAP - since);
+                }
+                while rx.try_recv().is_ok() {}
+            }
         }
     });
 }
@@ -147,182 +189,164 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-struct Scanner {
-    root: Option<PathBuf>,
-    /// Bytes already consumed per file.
-    offsets: HashMap<PathBuf, u64>,
-    /// Tokens per minute (epoch minutes).
-    minutes: BTreeMap<u64, u64>,
-    seen: HashSet<u64>,
+fn credentials_path() -> Option<PathBuf> {
+    let base = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".claude")))?;
+    Some(base.join(".credentials.json"))
 }
 
-impl Scanner {
-    fn new() -> Self {
-        let base = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".claude")));
-        Self {
-            root: base.map(|b| b.join("projects")),
-            offsets: HashMap::new(),
-            minutes: BTreeMap::new(),
-            seen: HashSet::new(),
+fn fetch_state() -> LimitState {
+    let Some(text) = credentials_path().and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return LimitState::NoLogin;
+    };
+    let Some(token) = str_after(&text, "\"accessToken\":\"") else { return LimitState::NoLogin };
+    let expires_ms = num_after(&text, "\"expiresAt\":");
+    if expires_ms != 0 && expires_ms / 1000 <= now() {
+        return LimitState::Expired;
+    }
+    match http_get(token) {
+        Ok((200, body)) => parse_usage(&body),
+        Ok((401 | 403, _)) => LimitState::Expired,
+        Ok((code, _)) => LimitState::Error(format!("HTTP {code}")),
+        Err(e) => LimitState::Error(e),
+    }
+}
+
+fn parse_usage(body: &str) -> LimitState {
+    let five_hour = window(body, "five_hour");
+    let week = window(body, "seven_day");
+    if five_hour.is_none() && week.is_none() {
+        return LimitState::Error("no usage data".into());
+    }
+    LimitState::Ok { five_hour, week }
+}
+
+/// Pull `"name":{"utilization":N,"resets_at":"..."}` out of the response.
+fn window(body: &str, name: &str) -> Option<Window> {
+    let key = format!("\"{name}\":");
+    let rest = body[body.find(&key)? + key.len()..].trim_start();
+    if !rest.starts_with('{') {
+        return None; // null
+    }
+    let obj = &rest[..rest.find('}')?];
+    let util = obj.find("\"utilization\":").map(|i| &obj[i + 14..])?;
+    let num: String = util.trim_start().chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let pct: f32 = num.parse().ok()?;
+    let resets_at = str_after(obj, "\"resets_at\":\"").and_then(parse_iso)?;
+    Some(Window { pct, resets_at })
+}
+
+/// One HTTPS GET to the usage endpoint. Returns (status, body).
+fn http_get(token: &str) -> Result<(u32, String), String> {
+    struct Handle(*mut c_void);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let _ = WinHttpCloseHandle(self.0);
+                }
+            }
         }
     }
+    let ok = |h: Handle, what: &str| if h.0.is_null() { Err(format!("{what} failed")) } else { Ok(h) };
 
-    fn scan(&mut self) {
-        let Some(root) = self.root.clone() else { return };
-        let mut files = Vec::new();
-        collect_jsonl(&root, &mut files, 0);
-        let cutoff = SystemTime::now() - Duration::from_secs(HISTORY_SECS);
-        for path in files {
-            let Ok(meta) = std::fs::metadata(&path) else { continue };
-            if meta.modified().map_or(true, |m| m < cutoff) {
-                continue;
-            }
-            let done = self.offsets.get(&path).copied().unwrap_or(0);
-            if meta.len() < done {
-                // File was replaced; start over for it.
-                self.offsets.insert(path.clone(), 0);
-            }
-            let done = self.offsets.get(&path).copied().unwrap_or(0);
-            if meta.len() == done {
-                continue;
-            }
-            self.read_new(&path, done);
-        }
-        // Forget old minutes so memory stays flat.
-        let limit = now().saturating_sub(HISTORY_SECS) / 60;
-        self.minutes = self.minutes.split_off(&limit);
-        if self.seen.len() > 20_000 {
-            self.seen.clear();
-        }
-    }
+    unsafe {
+        let session = ok(
+            Handle(WinHttpOpen(w!("my-windows/0.1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0)),
+            "open",
+        )?;
+        let _ = WinHttpSetTimeouts(session.0, 5000, 5000, 5000, 8000);
+        let conn = ok(Handle(WinHttpConnect(session.0, w!("api.anthropic.com"), 443, 0)), "connect")?;
+        let req = ok(
+            Handle(WinHttpOpenRequest(
+                conn.0,
+                w!("GET"),
+                w!("/api/oauth/usage"),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                std::ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            )),
+            "request",
+        )?;
 
-    fn read_new(&mut self, path: &Path, from: u64) {
-        let Ok(mut f) = File::open(path) else { return };
-        if f.seek(SeekFrom::Start(from)).is_err() {
-            return;
-        }
-        let mut reader = BufReader::new(f);
-        let mut pos = from;
-        let mut line = String::new();
+        let headers = format!(
+            "Authorization: Bearer {token}\r\nanthropic-beta: oauth-2025-04-20\r\nAccept: application/json\r\n"
+        );
+        let wide: Vec<u16> = headers.encode_utf16().collect();
+        WinHttpSendRequest(req.0, Some(&wide), None, 0, 0, 0).map_err(|_| "network error".to_string())?;
+        WinHttpReceiveResponse(req.0, std::ptr::null_mut()).map_err(|_| "no response".to_string())?;
+
+        let mut status: u32 = 0;
+        let mut len = std::mem::size_of::<u32>() as u32;
+        WinHttpQueryHeaders(
+            req.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some(&mut status as *mut u32 as *mut c_void),
+            &mut len,
+            std::ptr::null_mut(),
+        )
+        .map_err(|_| "bad response".to_string())?;
+
+        let mut body = Vec::new();
+        let mut buf = [0u8; 4096];
         loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if !line.ends_with('\n') {
-                        break; // half-written line, pick it up next time
-                    }
-                    pos += n as u64;
-                    self.take_line(&line);
-                }
+            let mut read = 0u32;
+            if WinHttpReadData(req.0, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut read).is_err() || read == 0 {
+                break;
+            }
+            body.extend_from_slice(&buf[..read as usize]);
+            if body.len() > 256 * 1024 {
+                break;
             }
         }
-        self.offsets.insert(path.to_path_buf(), pos);
-    }
-
-    fn take_line(&mut self, line: &str) {
-        if !line.contains("\"usage\"") {
-            return;
-        }
-        let Some(ts) = str_after(line, "\"timestamp\":\"").and_then(parse_iso) else { return };
-        let tokens = num_after(line, "\"input_tokens\":")
-            + num_after(line, "\"output_tokens\":")
-            + num_after(line, "\"cache_creation_input_tokens\":");
-        if tokens == 0 {
-            return;
-        }
-        // Streaming writes the same message several times; count it once.
-        let mut h = DefaultHasher::new();
-        str_after(line, "\"id\":\"msg_").hash(&mut h);
-        str_after(line, "\"requestId\":\"").hash(&mut h);
-        if !self.seen.insert(h.finish()) {
-            return;
-        }
-        *self.minutes.entry(ts / 60).or_insert(0) += tokens;
-    }
-
-    /// Group into 5-hour blocks (same idea as ccusage) and summarise.
-    fn summary(&self, now: u64) -> Usage {
-        let mut u = Usage { found: !self.minutes.is_empty(), ..Default::default() };
-        let mut block_start = 0u64;
-        let mut last_ts = 0u64;
-        let mut block_tokens = 0u64;
-        let mut blocks: Vec<(u64, u64)> = Vec::new(); // (start, tokens)
-        for (&min, &tokens) in &self.minutes {
-            let ts = min * 60;
-            if blocks.is_empty() || ts >= block_start + BLOCK_SECS || ts - last_ts >= BLOCK_SECS {
-                if !blocks.is_empty() {
-                    blocks.last_mut().unwrap().1 = block_tokens;
-                }
-                block_start = ts / 3600 * 3600;
-                block_tokens = 0;
-                blocks.push((block_start, 0));
-            }
-            block_tokens += tokens;
-            last_ts = ts;
-            if ts + WEEK_SECS >= now {
-                u.week_tokens += tokens;
-            }
-        }
-        if let Some(b) = blocks.last_mut() {
-            b.1 = block_tokens;
-        }
-        u.max_block = blocks.iter().map(|b| b.1).max().unwrap_or(0);
-        if let Some(&(start, tokens)) = blocks.last() {
-            if now < start + BLOCK_SECS {
-                u.block_tokens = tokens;
-                u.block_left = Some(start + BLOCK_SECS - now);
-            }
-        }
-        u
+        Ok((status, String::from_utf8_lossy(&body).into_owned()))
     }
 }
 
-fn collect_jsonl(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
-    if depth > 4 {
-        return;
-    }
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            collect_jsonl(&p, out, depth + 1);
-        } else if p.extension().is_some_and(|x| x == "jsonl") {
-            out.push(p);
-        }
-    }
-}
+// ------------------------------------------------------------------ tiny parsers
 
 /// The text right after `key`, up to the next quote.
-fn str_after<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let i = line.find(key)? + key.len();
-    let rest = &line[i..];
+fn str_after<'a>(s: &'a str, key: &str) -> Option<&'a str> {
+    let i = s.find(key)? + key.len();
+    let rest = &s[i..];
     Some(&rest[..rest.find('"')?])
 }
 
-/// The number right after `key` (0 if missing).
-fn num_after(line: &str, key: &str) -> u64 {
-    let Some(i) = line.find(key) else { return 0 };
-    line[i + key.len()..].bytes().take_while(u8::is_ascii_digit).fold(0u64, |n, d| n * 10 + (d - b'0') as u64)
+/// The integer right after `key` (0 if missing).
+fn num_after(s: &str, key: &str) -> u64 {
+    let Some(i) = s.find(key) else { return 0 };
+    s[i + key.len()..].bytes().take_while(u8::is_ascii_digit).fold(0u64, |n, d| n * 10 + (d - b'0') as u64)
 }
 
-/// "2026-12-21T17:46:03.123Z" -> epoch seconds (UTC).
+/// "2026-12-21T17:46:03.123456+00:00" (or ...Z) -> epoch seconds.
 fn parse_iso(s: &str) -> Option<u64> {
-    let b = s.as_bytes();
-    if b.len() < 19 {
+    if s.len() < 19 {
         return None;
     }
     let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
     let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
     let (hh, mm, ss) = (n(11..13)?, n(14..16)?, n(17..19)?);
-    // Days since 1970-01-01 (Howard Hinnant's civil-from-days, inverted).
+    // Days since 1970-01-01 (Howard Hinnant's algorithm).
     let y2 = if m <= 2 { y - 1 } else { y };
     let era = y2.div_euclid(400);
     let yoe = y2 - era * 400;
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146097 + doe - 719468;
-    u64::try_from(days * 86400 + hh * 3600 + mm * 60 + ss).ok()
+    let mut secs = days * 86400 + hh * 3600 + mm * 60 + ss;
+
+    // Optional fraction, then optional "+hh:mm" / "-hh:mm" offset.
+    let tail = &s[19..];
+    let tail = tail.strip_prefix('.').map_or(tail, |t| t.trim_start_matches(|c: char| c.is_ascii_digit()));
+    if let Some(sign) = tail.chars().next().filter(|c| *c == '+' || *c == '-') {
+        let off = |a: usize, b: usize| tail.get(a..b).and_then(|x| x.parse::<i64>().ok());
+        if let (Some(oh), Some(om)) = (off(1, 3), off(4, 6)) {
+            let offset = oh * 3600 + om * 60;
+            secs -= if sign == '+' { offset } else { -offset };
+        }
+    }
+    u64::try_from(secs).ok()
 }

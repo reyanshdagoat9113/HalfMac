@@ -21,11 +21,13 @@ Four pages. Switch with the mouse wheel, or click the tab icons on the right edg
 | Media | Album art, title, artist, previous / play-pause / next |
 | Timer | Tap 5m, 10m or 25m to start, `+1m` to add time, play/pause, stop. Shows the countdown in the small island, beeps and pops open when done |
 | Tray | Drop files on the island to park them. Drag a chip out to any app or folder, click to open, right-click to remove, x to clear |
-| Claude | Button to open the Claude app (also `Ctrl+Alt+C`), plus Claude Code usage: tokens in the current 5-hour block, time until it resets, last 7 days |
+| Claude | Button to open the Claude app (also `Ctrl+Alt+C`), plus your real 5-hour and weekly usage: percent used and time until reset |
 
-Claude usage is read from Claude Code's local logs (`~/.claude/projects`). It counts input,
-output and cache-write tokens. There is no exact plan limit available locally, so the bar compares
-the current 5-hour block with your biggest block in the last 30 days.
+Usage comes from Anthropic's usage endpoint (unofficial, the one behind Claude's Usage page), using the
+sign-in token Claude Code keeps in `~/.claude/.credentials.json`. It is one read-only request every 5 minutes
+(and when you open the page, at most every 30 s). The token stays in memory, is never saved or sent
+anywhere else, and is never refreshed by this app (that could sign Claude Code out). If it expired, the page
+says "Login expired": use Claude Code once to renew it. If the endpoint changes, the page shows the HTTP status.
 
 ## Kept light
 
@@ -33,7 +35,7 @@ the current 5-hour block with your biggest block in the last 30 days.
   while a timer counts down.
 - One reused drawing buffer, no web views, no UI framework.
 - Tray keeps file paths only (never reads or copies files).
-- Usage scanner wakes once a minute at low priority and reads only newly appended log bytes.
+- Usage check is a single small request every 5 minutes on a low-priority thread, using Windows' built-in WinHTTP.
 
 ## Layout
 
@@ -45,7 +47,7 @@ the current 5-hour block with your biggest block in the last 30 days.
 | `src/text.rs` | Text drawing (fontdue + Segoe UI) |
 | `src/timer.rs` | Timer state and page |
 | `src/tray.rs` | File tray: drop in, drag out |
-| `src/claude.rs` | Claude button and Claude Code usage scanner |
+| `src/claude.rs` | Claude button and usage limits (WinHTTP) |
 | `src/ui.rs` | Shared drawing helpers and icons |
 | `src/spring.rs` | Spring animation used everywhere |
 | `src/draw.rs` | Drawing helpers (rounded rect) |
