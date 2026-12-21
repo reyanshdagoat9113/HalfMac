@@ -259,8 +259,8 @@ impl Panel {
         }
         let (bx, by) = c.pt(0.0, 0.0);
         if let Some(path) = rounded_rect(bx, by, BODY_W * s, BODY_H * s, 24.0 * s) {
-            let tint = if self.backdrop.is_some() { [14, 14, 20, 140] } else { [24, 24, 30, 235] };
-            crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), self.backdrop.as_ref(), tint, 46, true, s);
+            let tint = if self.backdrop.is_some() { [205, 215, 235, 52] } else { [120, 130, 150, 90] };
+            crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), self.backdrop.as_ref(), tint, 90, true, s);
         }
 
         let none = |v: [u8; 4]| v;
@@ -311,7 +311,7 @@ impl Panel {
 
     /// A lighter glass tile with a hairline edge.
     fn tile(&self, c: &mut Ctx, i: usize) {
-        c.rrect(TX, ty(i), TW, TH, 17.0, [255, 255, 255, 20]);
+        c.rrect(TX, ty(i), TW, TH, 17.0, [255, 255, 255, 30]);
         let (x, y) = c.pt(TX + 0.5, ty(i) + 0.5);
         let s = c.s;
         if let Some(p) = rounded_rect(x, y, (TW - 1.0) * s, (TH - 1.0) * s, 16.5 * s) {
