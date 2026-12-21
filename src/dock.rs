@@ -20,7 +20,7 @@ use tiny_skia::{
     SpreadMode, Transform,
 };
 use windows::core::{w, Interface, Result, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, LRESULT, RECT, TRUE, WPARAM};
+use windows::Win32::Foundation::{BOOL, CloseHandle, COLORREF, HWND, LPARAM, LRESULT, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, WIN32_FIND_DATAW};
@@ -34,8 +34,8 @@ use windows::Win32::UI::Controls::{IImageList, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{
-    IShellLinkW, SHAppBarMessage, SHGetFileInfoW, SHGetImageList, ShellExecuteW, ShellLink, ABE_BOTTOM, ABM_ACTIVATE,
-    ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE, ABM_WINDOWPOSCHANGED, APPBARDATA,
+    IShellLinkW, SHAppBarMessage, SHGetFileInfoW, SHGetImageList, ShellExecuteW, ShellLink, ABM_GETSTATE, ABM_SETSTATE,
+    APPBARDATA,
     SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SYSICONINDEX,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -59,9 +59,9 @@ const MAG: f32 = 0.16; // extra size at the mouse (0.16 = 16% bigger)
 const REACH: f32 = 120.0; // how far the magnification spreads
 const DH: f32 = ICON + 2.0 * PADY;
 
-const WM_APPBAR: u32 = WM_APP + 5;
 const TIMER_REFRESH: usize = 1;
 const TIMER_ANIM: usize = 2;
+const TIMER_HIDE: usize = 3;
 const BIN_PATH: &str = "shell:RecycleBinFolder";
 const MAX_ICON_PX: u32 = 128;
 
@@ -101,6 +101,14 @@ struct Dock {
     /// Current icon sizes (1.0 = resting), easing toward where the mouse wants them.
     cur: Vec<f32>,
     anim_on: bool,
+    /// Auto-hide: 0 = fully hidden below the screen edge, 1 = fully shown.
+    slide: f32,
+    shown: bool,
+    suspended: bool,
+    away: u32,
+    edge: HWND,
+    /// The glass body inside the window, in px: x, y, width (for the hide check).
+    body: [f32; 3],
 }
 
 thread_local! {
@@ -148,6 +156,34 @@ pub fn init() -> Result<()> {
             None,
         )?;
         HWND_DOCK.store(hwnd.0 as isize, Ordering::Relaxed);
+
+        // A thin invisible strip along the bottom edge: touching it brings the dock up.
+        let edge_class = w!("MyWindowsDockEdge");
+        let ewc = WNDCLASSW {
+            lpfnWndProc: Some(edge_proc),
+            hInstance: hinst.into(),
+            lpszClassName: edge_class,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+            ..Default::default()
+        };
+        RegisterClassW(&ewc);
+        let edge = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            edge_class,
+            w!("my-windows dock edge"),
+            WS_POPUP,
+            0,
+            0,
+            10,
+            2,
+            None,
+            None,
+            hinst,
+            None,
+        )?;
+        let _ = SetLayeredWindowAttributes(edge, COLORREF(0), 1, LWA_ALPHA); // visible to the mouse, invisible to the eye
+        crate::glass::exclude_from_capture(edge);
         crate::glass::exclude_from_capture(hwnd);
         let canvas = Canvas::new(hwnd, ww, wh)?;
 
@@ -179,17 +215,20 @@ pub fn init() -> Result<()> {
                 backdrop: None,
                 cur: Vec::new(),
                 anim_on: false,
+                slide: 0.0,
+                shown: false,
+                suspended: false,
+                away: 0,
+                edge,
+                body: [0.0; 3],
             });
         });
 
         with(|d| {
             d.hide_taskbar();
-            let mut abd = appbar_data(d.hwnd);
-            abd.uCallbackMessage = WM_APPBAR;
-            SHAppBarMessage(ABM_NEW, &mut abd);
             d.refresh();
         });
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = ShowWindow(edge, SW_SHOWNOACTIVATE);
     }
     Ok(())
 }
@@ -197,8 +236,7 @@ pub fn init() -> Result<()> {
 /// Give the taskbar back (call when the app quits).
 pub fn shutdown() {
     with(|d| unsafe {
-        let mut abd = appbar_data(d.hwnd);
-        SHAppBarMessage(ABM_REMOVE, &mut abd);
+        let _ = DestroyWindow(d.edge);
         if let Some(h) = d.tb_hook.take() {
             let _ = UnhookWinEvent(h);
         }
@@ -209,8 +247,20 @@ pub fn shutdown() {
     });
 }
 
-fn appbar_data(hwnd: HWND) -> APPBARDATA {
-    APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hwnd, uEdge: ABE_BOTTOM, ..Default::default() }
+/// Fullscreen app in front (game, video): keep the dock and its edge strip out of the way.
+pub fn set_suspended(on: bool) {
+    with(|d| unsafe {
+        d.suspended = on;
+        if on {
+            d.shown = false;
+            d.slide = 0.0;
+            let _ = KillTimer(d.hwnd, TIMER_HIDE);
+            let _ = ShowWindow(d.hwnd, SW_HIDE);
+            let _ = ShowWindow(d.edge, SW_HIDE);
+        } else {
+            let _ = ShowWindow(d.edge, SW_SHOWNOACTIVATE);
+        }
+    });
 }
 
 // ---------------------------------------------------------------- the Windows taskbar
@@ -395,17 +445,13 @@ impl Dock {
             let (ww, wh) = (((self.win_w_dp * s).round() as i32).min(sw), ((HEAD + DH + BOTTOM) * s).round() as i32);
             let _ = self.canvas.resize(ww, wh);
 
-            // Reserve the strip at the bottom (the dock itself plus its gap).
-            let reserve = ((DH + BOTTOM) * s).round() as i32;
-            let mut abd = appbar_data(self.hwnd);
-            abd.rc = RECT { left: 0, top: sh - reserve, right: sw, bottom: sh };
-            SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-            abd.rc.top = abd.rc.bottom - reserve;
-            SHAppBarMessage(ABM_SETPOS, &mut abd);
-            let bottom = abd.rc.bottom;
-            let (wx, wy) = ((sw - ww) / 2, bottom - wh);
-            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, wx, wy, ww, wh, SWP_NOACTIVATE);
-            self.backdrop = crate::glass::backdrop(wx, wy, ww, wh, 18.0, s);
+            let (wx, wy) = ((sw - ww) / 2, sh - wh);
+            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, wx, wy, ww, wh, SWP_NOACTIVATE | SWP_NOZORDER);
+            // Edge strip: the full width of the screen, 2 px tall, at the very bottom.
+            let _ = SetWindowPos(self.edge, HWND_TOPMOST, 0, sh - 2, sw, 2, SWP_NOACTIVATE);
+            if self.shown {
+                self.backdrop = crate::glass::backdrop(wx, wy, ww, wh, 18.0, s);
+            }
         }
         self.render();
     }
@@ -463,11 +509,67 @@ impl Dock {
             .collect()
     }
 
-    /// Ease the icon sizes toward their targets. True while still moving.
+    /// Slide the dock up (mouse at the bottom edge) or away (mouse left it).
+    fn set_shown(&mut self, v: bool) {
+        if v == self.shown || (v && self.suspended) {
+            return;
+        }
+        self.shown = v;
+        unsafe {
+            if v {
+                // It now floats over whatever is on screen, so grab a fresh blurred background.
+                let mut r = RECT::default();
+                let _ = GetWindowRect(self.hwnd, &mut r);
+                self.backdrop = crate::glass::backdrop(r.left, r.top, self.canvas.w, self.canvas.h, 18.0, self.scale);
+                self.away = 0;
+                let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                let _ = SetWindowPos(self.edge, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                SetTimer(self.hwnd, TIMER_HIDE, 250, None);
+            } else {
+                let _ = KillTimer(self.hwnd, TIMER_HIDE);
+            }
+        }
+        self.kick();
+    }
+
+    /// Called every 250 ms while shown: slide away once the mouse has been off the dock for a bit.
+    fn check_away(&mut self) {
+        unsafe {
+            let mut pt = windows::Win32::Foundation::POINT::default();
+            let mut r = RECT::default();
+            if GetCursorPos(&mut pt).is_err() || GetWindowRect(self.hwnd, &mut r).is_err() {
+                return;
+            }
+            let s = self.scale;
+            let sh = GetSystemMetrics(SM_CYSCREEN);
+            let (x0, x1) = (r.left as f32 + self.body[0] - 30.0 * s, r.left as f32 + self.body[0] + self.body[2] + 30.0 * s);
+            let y0 = r.top as f32 + self.body[1] - 14.0 * s;
+            let (px, py) = (pt.x as f32, pt.y as f32);
+            let inside = (px >= x0 && px <= x1 && py >= y0) || pt.y >= sh - 3; // parked on the edge counts too
+            if inside {
+                self.away = 0;
+            } else {
+                self.away += 1;
+                if self.away >= 2 {
+                    self.set_shown(false);
+                }
+            }
+        }
+    }
+
+    /// Ease the icon sizes (and the slide) toward their targets. True while still moving.
     fn step(&mut self) -> bool {
+        let mut moving = false;
+        let goal = if self.shown { 1.0 } else { 0.0 };
+        let d = goal - self.slide;
+        if d.abs() < 0.003 {
+            self.slide = goal;
+        } else {
+            self.slide += d * if self.shown { 0.26 } else { 0.2 };
+            moving = true;
+        }
         let t = self.targets();
         self.cur.resize(t.len(), 1.0);
-        let mut moving = false;
         for (c, t) in self.cur.iter_mut().zip(t) {
             let d = t - *c;
             if d.abs() < 0.004 {
@@ -582,10 +684,15 @@ impl Dock {
 
         drop(guard);
         self.rects = rects;
-        self.canvas.present(pm);
+        self.body = [bx, by, bw];
+        let off = ((1.0 - self.slide) * (DH + BOTTOM + 16.0) * s).round() as i32;
+        self.canvas.present_shifted(pm, off);
     }
 
     fn hit(&self, px: f32, py: f32) -> Option<usize> {
+        if self.slide < 0.9 {
+            return None;
+        }
         let s = self.scale;
         let body_top = HEAD * s;
         self.rects.iter().position(|r| {
@@ -617,15 +724,15 @@ impl Dock {
 fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, backdrop: Option<&Pixmap>, x: f32, y: f32, w: f32, h: f32, s: f32) {
     let id = Transform::identity();
     // Blurred wallpaper + a light milky tint. Without the capture, fake the frost with a stronger tint.
-    let tint = if backdrop.is_some() { [255, 255, 255, 12] } else { [232, 238, 250, 40] };
+    let tint = if backdrop.is_some() { [255, 255, 255, 5] } else { [232, 238, 250, 24] };
     crate::glass::fill_glass(pm, path, (x, y, w, h), backdrop, tint, 0, false, s);
     // Sheen: brighter at the top, fading toward the bottom.
-    fill_vgrad(pm, path, y, y + h, [255, 255, 255, 20], [255, 255, 255, 2]);
+    fill_vgrad(pm, path, y, y + h, [255, 255, 255, 12], [255, 255, 255, 1]);
     // Bounce light inside the bottom edge.
     if let Some(sh) = LinearGradient::new(
         Point::from_xy(x, y + h),
         Point::from_xy(x, y + h * 0.6),
-        vec![GradientStop::new(0.0, Color::from_rgba8(235, 242, 255, 18)), GradientStop::new(1.0, Color::from_rgba8(235, 242, 255, 0))],
+        vec![GradientStop::new(0.0, Color::from_rgba8(235, 242, 255, 12)), GradientStop::new(1.0, Color::from_rgba8(235, 242, 255, 0))],
         SpreadMode::Pad,
         id,
     ) {
@@ -956,8 +1063,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     if !moving {
                         let _ = KillTimer(hwnd, TIMER_ANIM);
                         d.anim_on = false;
+                        if !d.shown && d.slide == 0.0 {
+                            let _ = ShowWindow(d.hwnd, SW_HIDE);
+                        }
                     }
                 });
+            } else if wp.0 == TIMER_HIDE {
+                with(|d| d.check_away());
             } else if wp.0 == TIMER_REFRESH {
                 let _ = KillTimer(hwnd, TIMER_REFRESH);
                 with(|d| {
@@ -970,34 +1082,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with(|d| d.relayout());
             LRESULT(0)
         }
-        WM_APPBAR => {
-            match wp.0 {
-                1 => {
-                    with(|d| d.relayout());
-                }
-                2 => {
-                    let fullscreen = lp.0 != 0;
-                    let _ = ShowWindow(hwnd, if fullscreen { SW_HIDE } else { SW_SHOWNOACTIVATE });
-                }
-                _ => {}
-            }
-            LRESULT(0)
-        }
-        WM_ACTIVATE => {
-            let mut abd = appbar_data(hwnd);
-            SHAppBarMessage(ABM_ACTIVATE, &mut abd);
-            DefWindowProcW(hwnd, msg, wp, lp)
-        }
-        WM_WINDOWPOSCHANGED => {
-            let mut abd = appbar_data(hwnd);
-            SHAppBarMessage(ABM_WINDOWPOSCHANGED, &mut abd);
-            DefWindowProcW(hwnd, msg, wp, lp)
-        }
         m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
             // Explorer restarted and made a fresh taskbar.
             with(|d| d.hide_taskbar());
             LRESULT(0)
         }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+/// The invisible strip at the bottom edge: the mouse touching it brings the dock up
+/// (not while a button is held, so dragging a window down there doesn't trigger it).
+unsafe extern "system" fn edge_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEMOVE => {
+            if wp.0 & 0x0001 == 0 {
+                with(|d| d.set_shown(true));
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }

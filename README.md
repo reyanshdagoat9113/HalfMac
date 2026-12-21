@@ -32,9 +32,12 @@ they stay readable on bright wallpapers), with the island floating in its exact 
 
 ## Dock
 
-A macOS-style dock at the bottom of the screen that **replaces the Windows taskbar**: the taskbar is hidden (and set
-to auto-hide so it gives its space back), and the dock reserves a strip instead, so maximized windows stop above it.
-Nothing but app icons: no tray, clock, weather, language or Wi-Fi.
+A macOS-style dock that **replaces the Windows taskbar** and **auto-hides**: it stays out of sight, so windows get the
+whole screen, and slides up when you touch the bottom edge of the screen (a 2 px invisible strip catches the mouse;
+not while a mouse button is held, so dragging a window down there doesn't trigger it). It slides away again about half
+a second after the mouse leaves it. While it's up it floats over your windows, with a fresh blur of what's behind it.
+The Windows taskbar stays completely hidden the whole time. Nothing but app icons: no tray, clock, weather, language
+or Wi-Fi. Hidden while a fullscreen app (game, video) is in front.
 
 - Icons: the apps pinned to your old taskbar, then anything else that's running, then a thin divider and the
   Recycle Bin (empty/full icon), like the Mac's Trash. A dot under an icon = open.
@@ -43,7 +46,7 @@ Nothing but app icons: no tray, clock, weather, language or Wi-Fi.
   bubble with the app name appears above the hovered one.
 - Look: light frosted liquid glass. The wallpaper behind is blurred through it, with a bright thin outline
   (strongest on top), a sheen across the top half, a faint inner edge glow and bounce light along the bottom.
-  If the screen can't be captured for the blur, it falls back to a frosted tint.
+  It's very clear: only a whisper of tint. If the screen can't be captured for the blur, it falls back to a frosted tint.
 - Click: opens the app, or brings its window forward (restores it if minimized).
 - Light: no polling. Window open/close events (debounced) refresh the list; it only redraws on mouse movement.
 - The taskbar can't pop back: it's auto-hidden, hidden, and a small watcher on Explorer's taskbar thread hides it

@@ -728,6 +728,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     }
                     crate::island::set_visible(!fullscreen);
+                    crate::dock::set_suspended(fullscreen);
                     if !fullscreen {
                         crate::island::raise();
                     }

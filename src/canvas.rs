@@ -60,15 +60,39 @@ impl Canvas {
     }
 
     pub fn present(&mut self, pm: Pixmap) {
+        self.present_shifted(pm, 0);
+    }
+
+    /// Like `present`, but the picture is moved down by `dy` pixels (what falls off the
+    /// bottom is cut). Used to slide the dock in and out.
+    pub fn present_shifted(&mut self, pm: Pixmap, dy: i32) {
         // tiny-skia gives premultiplied RGBA; Windows wants premultiplied BGRA.
         let src = pm.data();
         unsafe {
             let dst = std::slice::from_raw_parts_mut(self.bits as *mut u8, src.len());
-            for (d, p) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                d[0] = p[2];
-                d[1] = p[1];
-                d[2] = p[0];
-                d[3] = p[3];
+            let row = self.w as usize * 4;
+            if dy == 0 {
+                for (d, p) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                    d[0] = p[2];
+                    d[1] = p[1];
+                    d[2] = p[0];
+                    d[3] = p[3];
+                }
+            } else {
+                dst.fill(0);
+                for y in 0..self.h {
+                    let ty = y + dy;
+                    if ty < 0 || ty >= self.h {
+                        continue;
+                    }
+                    let (s0, d0) = (y as usize * row, ty as usize * row);
+                    for (d, p) in dst[d0..d0 + row].chunks_exact_mut(4).zip(src[s0..s0 + row].chunks_exact(4)) {
+                        d[0] = p[2];
+                        d[1] = p[1];
+                        d[2] = p[0];
+                        d[3] = p[3];
+                    }
+                }
             }
             let mut rect = RECT::default();
             let _ = GetWindowRect(self.hwnd, &mut rect);
