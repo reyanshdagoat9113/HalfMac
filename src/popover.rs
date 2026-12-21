@@ -261,8 +261,8 @@ impl Panel {
             clear.anti_alias = true;
             c.pm.fill_path(&path, &clear, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
             // No tint and no captured background: truly see-through, with only a faint sheen.
-            let tint = [255, 255, 255, 3];
-            crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), None, tint, 40, true, s);
+            let tint = [28, 30, 40, 110]; // smoky glass: see-through, but white text stays readable on white
+            crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), None, tint, 70, true, s);
             // Soft specular glow in the top-left corner, like light catching curved glass.
             let (cx, cy) = (bx + 46.0 * s, by + 18.0 * s);
             if let Some(sh) = tiny_skia::RadialGradient::new(
@@ -270,7 +270,7 @@ impl Panel {
                 tiny_skia::Point::from_xy(cx, cy),
                 150.0 * s,
                 vec![
-                    tiny_skia::GradientStop::new(0.0, tiny_skia::Color::from_rgba8(255, 255, 255, 30)),
+                    tiny_skia::GradientStop::new(0.0, tiny_skia::Color::from_rgba8(255, 255, 255, 40)),
                     tiny_skia::GradientStop::new(1.0, tiny_skia::Color::from_rgba8(255, 255, 255, 0)),
                 ],
                 tiny_skia::SpreadMode::Pad,
@@ -336,7 +336,7 @@ impl Panel {
 
     /// A lighter glass tile with a hairline edge.
     fn tile(&self, c: &mut Ctx, i: usize) {
-        c.rrect(TX, ty(i), TW, TH, 17.0, [255, 255, 255, 10]);
+        c.rrect(TX, ty(i), TW, TH, 17.0, [255, 255, 255, 22]);
         let (x, y) = c.pt(TX + 0.5, ty(i) + 0.5);
         let s = c.s;
         if let Some(p) = rounded_rect(x, y, (TW - 1.0) * s, (TH - 1.0) * s, 16.5 * s) {
