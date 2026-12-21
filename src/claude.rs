@@ -254,7 +254,7 @@ fn http_get(token: &str) -> Result<(u32, String), String> {
 
     unsafe {
         let session = ok(
-            Handle(WinHttpOpen(w!("my-windows/0.1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0)),
+            Handle(WinHttpOpen(w!("HalfMac/0.1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0)),
             "open",
         )?;
         let _ = WinHttpSetTimeouts(session.0, 5000, 5000, 5000, 8000);

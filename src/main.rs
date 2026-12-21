@@ -23,7 +23,7 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, TranslateMessage, MSG};
 
 fn main() -> windows::core::Result<()> {
-    // `my-windows.exe --restore`: bring the Windows taskbar back (if a crash ever left it hidden) and exit.
+    // `HalfMac.exe --restore`: bring the Windows taskbar back (if a crash ever left it hidden) and exit.
     if std::env::args().any(|a| a == "--restore") {
         dock::restore_taskbar();
         return Ok(());
@@ -31,7 +31,7 @@ fn main() -> windows::core::Result<()> {
 
     // Only one copy at a time (matters with start-at-login).
     unsafe {
-        let _ = windows::Win32::System::Threading::CreateMutexW(None, false, windows::core::w!("Local\\my-windows-single-instance"));
+        let _ = windows::Win32::System::Threading::CreateMutexW(None, false, windows::core::w!("Local\\HalfMac-single-instance"));
         if windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS {
             return Ok(());
         }

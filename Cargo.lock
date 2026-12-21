@@ -123,6 +123,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "halfmac"
+version = "0.1.0"
+dependencies = [
+ "fontdue",
+ "image",
+ "tiny-skia",
+ "windows",
+ "windows-core",
+ "winresource",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -204,18 +216,6 @@ checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
 dependencies = [
  "num-traits",
  "pxfm",
-]
-
-[[package]]
-name = "my-windows"
-version = "0.1.0"
-dependencies = [
- "fontdue",
- "image",
- "tiny-skia",
- "windows",
- "windows-core",
- "winresource",
 ]
 
 [[package]]

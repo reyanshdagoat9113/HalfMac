@@ -87,7 +87,7 @@ pub fn init(bar: HWND) -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             class,
-            w!("my-windows panel"),
+            w!("HalfMac panel"),
             WS_POPUP,
             0,
             0,

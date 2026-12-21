@@ -4,7 +4,7 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::System::Registry::*;
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const NAME: PCWSTR = w!("my-windows");
+const NAME: PCWSTR = w!("HalfMac");
 
 pub fn is_enabled() -> bool {
     unsafe {

@@ -7,8 +7,8 @@ fn main() {
     if windows_msvc {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico");
-        res.set("ProductName", "my-windows");
-        res.set("FileDescription", "my-windows: dynamic island, top bar and dock");
+        res.set("ProductName", "HalfMac");
+        res.set("FileDescription", "HalfMac");
         res.compile().expect("failed to embed the icon");
     }
 }

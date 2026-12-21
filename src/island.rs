@@ -123,7 +123,7 @@ pub fn init() -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            w!("my-windows island"),
+            w!("HalfMac island"),
             WS_POPUP,
             x,
             0,

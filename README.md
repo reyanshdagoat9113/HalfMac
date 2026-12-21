@@ -1,4 +1,4 @@
-# my-windows
+# HalfMac
 
 Personal project: macOS-style shell pieces for Windows 11, written in Rust. Private, for my own use.
 
@@ -6,15 +6,15 @@ Inspired by the look of WacOS, but all code here is written from scratch.
 
 ## Get it (GitHub Releases)
 
-Each release has a single `my-windows.exe` (no installer, no extra files, runs on any Windows 11 PC).
+Each release has a single `HalfMac.exe` (no installer, no extra files, runs on any Windows 11 PC).
 
-1. Download `my-windows.exe` from the repo's **Releases** page and put it somewhere permanent (e.g. `C:\\Tools\\my-windows\\`).
+1. Download `HalfMac.exe` from the repo's **Releases** page and put it somewhere permanent (e.g. `C:\\Tools\\HalfMac\\`).
 2. Double-click it. The first time, Windows SmartScreen says "Windows protected your PC" (the exe isn't signed):
    click **More info**, then **Run anyway**.
 3. Right-click the empty part of the dock and tick **Start at Login** to have it come up after every restart.
-4. Update: quit it (dock right-click > **Quit my-windows**), replace the exe with the new one, run it.
+4. Update: quit it (dock right-click > **Quit HalfMac**), replace the exe with the new one, run it.
 
-If the Windows taskbar is ever stuck hidden (for example after a crash), run `my-windows.exe --restore`.
+If the Windows taskbar is ever stuck hidden (for example after a crash), run `HalfMac.exe --restore`.
 
 ### Making a release
 
@@ -24,7 +24,7 @@ git push origin v0.1.0
 ```
 
 That starts the **Release** workflow (`.github/workflows/release.yml`): it builds on a Windows runner (static C runtime,
-icon embedded) and attaches `my-windows.exe` and its SHA-256 to a new GitHub Release. You can also run it by hand from
+icon embedded) and attaches `HalfMac.exe` and its SHA-256 to a new GitHub Release. You can also run it by hand from
 the Actions tab to get the exe as a build artifact without publishing. The repo is private, so only you can download it.
 
 ## Run (on Windows 11)
@@ -68,7 +68,7 @@ or Wi-Fi. Hidden while a fullscreen app (game, video) is in front.
   or Calculator), never a stand-in.
 - Add / remove: right-click an icon for Keep in Dock / Remove from Dock / Close / Open (Recycle Bin: Empty).
   Right-click the dock's empty space for Add App to Dock... (pick an .exe or shortcut). The kept list is saved in
-  `%LOCALAPPDATA%\\my-windows\\pinned.txt` (first run starts from what was pinned to your Windows taskbar).
+  `%LOCALAPPDATA%\\HalfMac\\pinned.txt` (first run starts from what was pinned to your Windows taskbar).
 - Laid out like the Mac dock: big bare icons packed close, in a low capsule only a little taller than they are.
   They grow smoothly near the mouse (a short animation that only runs while they move) and a small frosted
   bubble with the app name appears above the hovered one.
@@ -78,7 +78,7 @@ or Wi-Fi. Hidden while a fullscreen app (game, video) is in front.
 - Light: no polling. Window open/close events (debounced) refresh the list; it only redraws on mouse movement.
 - The taskbar can't pop back: it's auto-hidden, hidden, and a small watcher on Explorer's taskbar thread hides it
   again the moment it tries to slide in or show. How it was set before is saved in
-  `%LOCALAPPDATA%\my-windows\taskbar-state.txt`, so even after a crash the next clean quit restores it.
+  `%LOCALAPPDATA%\HalfMac\taskbar-state.txt`, so even after a crash the next clean quit restores it.
 - Quitting (right-click the island) gives the Windows taskbar back. If the app ever crashes and the taskbar stays
   hidden, run `taskkill /f /im explorer.exe` then `explorer` (or sign out and in).
 - Not yet: reordering by dragging, glass-styled menus (they're the native Windows menus for now).

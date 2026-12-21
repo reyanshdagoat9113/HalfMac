@@ -1,8 +1,12 @@
 [package]
-name = "my-windows"
+name = "halfmac"
 version = "0.1.0"
 edition = "2021"
-description = "Personal macOS-style shell bits for Windows 11: dynamic island, top bar, dock"
+description = "HalfMac: macOS-style dynamic island, top bar and dock for Windows 11"
+
+[[bin]]
+name = "HalfMac"
+path = "src/main.rs"
 
 [build-dependencies]
 winresource = "0.1"

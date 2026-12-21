@@ -153,7 +153,7 @@ pub fn init() -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            w!("my-windows dock"),
+            w!("HalfMac dock"),
             WS_POPUP,
             0,
             0,
@@ -180,7 +180,7 @@ pub fn init() -> Result<()> {
         let edge = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             edge_class,
-            w!("my-windows dock edge"),
+            w!("HalfMac dock edge"),
             WS_POPUP,
             0,
             0,
@@ -315,9 +315,7 @@ fn taskbar_windows() -> Vec<isize> {
 }
 
 fn state_file() -> Option<std::path::PathBuf> {
-    let dir = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").ok()?).join("my-windows");
-    let _ = std::fs::create_dir_all(&dir);
-    Some(dir.join("taskbar-state.txt"))
+    Some(app_dir()?.join("taskbar-state.txt"))
 }
 
 fn is_taskbar(h: HWND) -> bool {
@@ -1076,8 +1074,13 @@ fn aumid_of_path(path: &str) -> Option<String> {
 
 // ---------------------------------------------------------------- kept apps (pinned.txt)
 
+/// Where HalfMac keeps its small files. (Earlier builds used a folder called "my-windows": move it over.)
 fn app_dir() -> Option<std::path::PathBuf> {
-    let dir = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").ok()?).join("my-windows");
+    let base = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").ok()?);
+    let (dir, old) = (base.join("HalfMac"), base.join("my-windows"));
+    if !dir.exists() && old.exists() {
+        let _ = std::fs::rename(&old, &dir);
+    }
     let _ = std::fs::create_dir_all(&dir);
     Some(dir)
 }
@@ -1161,7 +1164,7 @@ impl Dock {
                 vec![
                     (CMD_ADD, "Add App to Dock...".into(), false),
                     (CMD_AUTOSTART, "Start at Login".into(), crate::startup::is_enabled()),
-                    (CMD_QUIT, "Quit my-windows".into(), false),
+                    (CMD_QUIT, "Quit HalfMac".into(), false),
                 ],
             );
         };
