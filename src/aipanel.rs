@@ -63,7 +63,8 @@ fn tile_x(i: usize) -> f32 {
     PAD + (BODY_W - 2.0 * PAD) / 3.0 * (i as f32 + 0.5) - TILE / 2.0
 }
 
-fn create(scale: f32) -> Result<()> {
+/// Create the (hidden) pop-up window.
+pub fn init(scale: f32) -> Result<()> {
     unsafe {
         let hinst = GetModuleHandleW(None)?;
         let class = w!("MyWindowsAiPanel");
@@ -116,12 +117,13 @@ pub fn toggle(island: HWND, scale: f32) {
         hide();
         return;
     }
-    if with(|_| ()).is_none() && create(scale).is_err() {
+    if with(|_| ()).is_none() && init(scale).is_err() {
         return;
     }
     let Some(h) = with(|p| p.prepare(island, scale)) else { return };
     unsafe {
         let _ = ShowWindow(h, SW_SHOW);
+        let _ = SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
         let _ = SetForegroundWindow(h);
     }
 }

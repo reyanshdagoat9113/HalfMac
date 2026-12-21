@@ -37,7 +37,7 @@ const TEXT_X: f32 = 84.0;
 const TEXT_W: f32 = 176.0;
 const MIN_GAP: Duration = Duration::from_secs(30);
 /// Settings (gear) button, top right of the page: x, y, w, h (dp).
-const GEAR: (f32, f32, f32, f32) = (238.0, 3.0, 24.0, 22.0);
+const GEAR: (f32, f32, f32, f32) = (230.0, 6.0, 26.0, 26.0);
 
 // ------------------------------------------------------------------ which tool
 
@@ -270,23 +270,23 @@ fn row(c: &mut Ctx, label: &str, win: Option<Window>, base: f32) {
     }
 }
 
-/// The settings gear: a ring with eight teeth.
+/// The settings button: a small round glass button with a fine gear (ring and eight teeth).
 fn gear(c: &mut Ctx, hot: bool) {
     let (cx, cy) = (GEAR.0 + GEAR.2 / 2.0, GEAR.1 + GEAR.3 / 2.0);
-    let a = if hot { 255 } else { 150 };
-    let col = [235, 235, 240, a];
+    c.rrect(GEAR.0, GEAR.1, GEAR.2, GEAR.3, GEAR.3 / 2.0, [255, 255, 255, if hot { 58 } else { 24 }]);
+    let col = [240, 240, 245, if hot { 255 } else { 205 }];
     let mut pb = PathBuilder::new();
     for i in 0..8 {
         let ang = i as f32 * std::f32::consts::FRAC_PI_4;
         let (sn, cs) = ang.sin_cos();
-        pb.move_to(cx + cs * 4.6, cy + sn * 4.6);
-        pb.line_to(cx + cs * 6.6, cy + sn * 6.6);
+        pb.move_to(cx + cs * 4.4, cy + sn * 4.4);
+        pb.line_to(cx + cs * 6.1, cy + sn * 6.1);
     }
     if let Some(p) = pb.finish() {
-        c.stroke(&p, 1.9, col, false);
-    }
-    if let Some(p) = crate::ui::arc_path(cx, cy, 3.5, 0.0, std::f32::consts::TAU - 0.001) {
         c.stroke(&p, 1.7, col, false);
+    }
+    if let Some(p) = crate::ui::arc_path(cx, cy, 3.1, 0.0, std::f32::consts::TAU - 0.001) {
+        c.stroke(&p, 1.5, col, false);
     }
 }
 
@@ -307,13 +307,13 @@ pub fn draw(c: &mut Ctx, u: &LimitState, hover: Option<Hit>, logos: &[Option<Pix
     }
 
     let message = |c: &mut Ctx, title: &str, sub: &str| {
-        if c.fits(44.0) {
+        if c.fits(54.0) {
             c.set_style(true, false);
-            c.text(title, TEXT_X, 40.0, 14.0, [255, 255, 255], 1.0, TEXT_W);
+            c.text(title, TEXT_X, 50.0, 14.0, [255, 255, 255], 1.0, TEXT_W);
             c.set_style(false, false);
         }
-        if c.fits(62.0) {
-            c.text(sub, TEXT_X, 58.0, 12.0, [160, 160, 165], 1.0, TEXT_W);
+        if c.fits(72.0) {
+            c.text(sub, TEXT_X, 68.0, 12.0, [160, 160, 165], 1.0, TEXT_W);
         }
     };
 
@@ -339,8 +339,8 @@ pub fn draw(c: &mut Ctx, u: &LimitState, hover: Option<Hit>, logos: &[Option<Pix
         ),
         LimitState::Error(e) => message(c, "Couldn't read limits", e),
         LimitState::Ok { five_hour, week } => {
-            row(c, "5h", *five_hour, 31.0);
-            row(c, "Week", *week, 59.0);
+            row(c, "5h", *five_hour, 41.0);
+            row(c, "Week", *week, 67.0);
         }
     }
 }

@@ -63,6 +63,7 @@ const CLOCK_MS: u32 = 500;
 const PAGES: usize = 4;
 const ALERT_SECS: u64 = 10;
 const HOTKEY_ID: i32 = 1;
+const WM_AIPANEL: u32 = WM_APP + 5;
 
 struct Island {
     hwnd: HWND,
@@ -203,6 +204,7 @@ pub fn init() -> Result<()> {
         // Ctrl+Alt+C opens Claude. Silently skipped if another app already owns the combo.
         let _ = RegisterHotKey(hwnd, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'C' as u32);
 
+        let _ = crate::aipanel::init(scale);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         media::start(hwnd.0 as isize);
         ai::start(hwnd.0 as isize);
@@ -458,7 +460,10 @@ impl Island {
                 self.sync_clock();
             }
             Hit::Claude => ai::launch(),
-            Hit::AiGear => crate::aipanel::toggle(self.hwnd, self.scale),
+            // Opened after this click is fully handled (it creates and shows a window).
+            Hit::AiGear => unsafe {
+                let _ = PostMessageW(self.hwnd, WM_AIPANEL, WPARAM(0), LPARAM(0));
+            },
         }
         self.render();
     }
@@ -733,6 +738,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         // Clicking must never activate the window or change what is in front of what.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        m if m == WM_AIPANEL => {
+            if let Some((h, s)) = with(|is| (is.hwnd, is.scale)) {
+                crate::aipanel::toggle(h, s);
+            }
+            LRESULT(0)
+        }
         WM_HOTKEY => {
             ai::launch();
             LRESULT(0)
