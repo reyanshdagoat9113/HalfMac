@@ -255,6 +255,7 @@ fn bar_color(pct: f32) -> [u8; 4] {
 fn row(c: &mut Ctx, label: &str, win: Option<Window>, base: f32) {
     let t = now();
     let line = match win {
+        Some(w) if w.resets_at == 0 => format!("{label}  {:.0}%", w.pct), // no reset scheduled yet
         Some(w) => format!("{label}  {:.0}%  ·  resets in {}", w.pct, fmt_left(w.resets_at.saturating_sub(t))),
         None => format!("{label}  no data"),
     };
