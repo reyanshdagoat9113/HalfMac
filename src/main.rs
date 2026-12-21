@@ -14,6 +14,7 @@ mod text;
 mod timer;
 mod popover;
 mod topbar;
+mod traypanel;
 mod tray;
 mod ui;
 

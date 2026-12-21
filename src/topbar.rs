@@ -335,7 +335,7 @@ impl Bar {
             let (px, py) = c.pt(x0, 3.5);
             let (cw, ch) = ((x1 - x0) * s, (BAR_H - 7.0) * s);
             if let Some(path) = rounded_rect(px, py, cw, ch, ch / 2.0) {
-                crate::glass::fill_glass(c.pm, &path, (px, py, cw, ch), self.backdrop.as_ref(), tint, 40, true, s);
+                crate::glass::fill_glass(c.pm, &path, (px, py, cw, ch), self.backdrop.as_ref(), tint, 40, false, s);
             }
         }
 
@@ -637,26 +637,13 @@ fn win_key(extra: Option<u8>) {
     }
 }
 
-/// Windows has no API for other apps' tray icons, so open the real overflow flyout:
-/// Win+B focuses the tray chevron, Enter opens it.
-fn open_tray() {
-    win_key(Some(0x42)); // 'B'
-    std::thread::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        unsafe {
-            keybd_event(0x0D, 0, KEYBD_EVENT_FLAGS(0), 0);
-            keybd_event(0x0D, 0, KEYEVENTF_KEYUP, 0);
-        }
-    });
-}
-
 fn click(h: BarHit) {
     match h {
         BarHit::Logo => win_key(None),
         BarHit::Clock => win_key(Some(VK_N.0 as u8)),
         BarHit::Wifi => open("ms-availablenetworks:"),
         BarHit::Battery => open("ms-settings:batterysaver"),
-        BarHit::Tray => open_tray(),
+        BarHit::Tray => {}
         BarHit::Volume | BarHit::Bluetooth | BarHit::Brightness => crate::popover::toggle(),
     }
 }
@@ -703,6 +690,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_LBUTTONUP => {
             let (mx, my) = xy(lp);
             if let Some(Some(h)) = with(|b| b.hit_test(mx, my)) {
+                if h == BarHit::Tray {
+                    let cx = with(|b| b.hits.iter().find(|(_, k)| *k == BarHit::Tray).map(|(r, _)| (r[0] + r[2]) / 2.0)).flatten();
+                    crate::traypanel::toggle(cx.unwrap_or(0.0) as i32);
+                }
                 click(h);
             }
             crate::island::raise();
