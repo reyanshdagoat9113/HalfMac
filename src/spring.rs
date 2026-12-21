@@ -8,16 +8,13 @@ pub struct Spring {
 }
 
 impl Spring {
-    const STIFFNESS: f32 = 1100.0;
-    const DAMPING: f32 = 58.0;
-
     pub fn new(value: f32) -> Self {
         Self { pos: value, vel: 0.0, target: value }
     }
 
-    /// Advance by `dt` seconds (semi-implicit Euler, fine at 60 fps).
-    pub fn step(&mut self, dt: f32) {
-        let force = Self::STIFFNESS * (self.target - self.pos) - Self::DAMPING * self.vel;
+    /// Same, with your own stiffness and damping (the island's speed setting).
+    pub fn step_with(&mut self, dt: f32, stiffness: f32, damping: f32) {
+        let force = stiffness * (self.target - self.pos) - damping * self.vel;
         self.vel += force * dt;
         self.pos += self.vel * dt;
     }

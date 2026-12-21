@@ -47,7 +47,6 @@ const CANVAS_W: f32 = PILL_W * ZOOM + 40.0;
 const CANVAS_H: f32 = PILL_H * ZOOM + 36.0;
 const COLLAPSED: (f32, f32) = (64.0, 18.0);
 /// Puts the resting pill in the vertical middle of the top bar.
-const TOP_MARGIN: f32 = (BAR_H - COLLAPSED.1) / 2.0;
 const EXPANDED: (f32, f32) = (PILL_W * ZOOM, PILL_H * ZOOM);
 const EXPANDED_RADIUS: f32 = 22.0;
 /// Thin white outline around the pill (dp, alpha 0-255).
@@ -64,6 +63,7 @@ const PAGES: usize = 4;
 const ALERT_SECS: u64 = 10;
 const HOTKEY_ID: i32 = 1;
 const WM_AIPANEL: u32 = WM_APP + 5;
+const WM_REFIT: u32 = WM_APP + 6;
 
 /// One island window (one per connected display). Everything you see on all of them at once
 /// (page, media, timer, limits) lives in `Shared`; this holds only what is per display.
@@ -74,7 +74,10 @@ struct Island {
     /// Which display this island is on (HMONITOR), its area and its scale.
     mon: isize,
     rect: RECT,
+    /// Scale used for drawing: the display's scale times the size setting.
     scale: f32,
+    /// The display's own scale (keeps the island centered in the top bar, whatever its size).
+    mscale: f32,
     canvas: (i32, i32),
     mem_dc: HDC,
     dib: HBITMAP,
@@ -171,6 +174,7 @@ pub fn init() -> Result<()> {
         };
         RegisterClassW(&wc);
 
+        crate::settings::load();
         sh(|s| s.logos = ai::logo_bytes().map(crate::ui::decode_png));
         sync_monitors();
         let core = with(|is| (is.hwnd, is.scale)).ok_or_else(windows::core::Error::from_win32)?;
@@ -192,7 +196,7 @@ pub fn init() -> Result<()> {
 /// One island window on one display.
 unsafe fn create_island(m: &crate::ui::Mon, core: bool) -> Result<()> {
     let hinst = GetModuleHandleW(None)?;
-    let scale = m.scale;
+    let scale = m.scale * crate::settings::size_factor();
     let cw = (CANVAS_W * scale).round() as i32;
     let ch = (CANVAS_H * scale).round() as i32;
     let x = m.rect.left + ((m.rect.right - m.rect.left) - cw) / 2;
@@ -241,6 +245,7 @@ unsafe fn create_island(m: &crate::ui::Mon, core: bool) -> Result<()> {
             mon: m.h,
             rect: m.rect,
             scale,
+            mscale: m.scale,
             canvas: (cw, ch),
             mem_dc,
             dib,
@@ -282,9 +287,12 @@ unsafe fn destroy_island(hwnd: HWND) {
 /// Make the set of islands match the connected displays: re-fit the ones that stay, add new
 /// ones, drop the ones whose display is gone. The core island always sits on the primary display.
 fn sync_monitors() {
-    let mons = crate::ui::monitors();
+    let mut mons = crate::ui::monitors();
     if mons.is_empty() {
         return;
+    }
+    if !crate::settings::ALL_DISPLAYS.load(std::sync::atomic::Ordering::Relaxed) {
+        mons.truncate(1); // primary display only
     }
     let snap: Vec<(HWND, bool, isize)> = ISLAND.with(|i| i.borrow().iter().map(|x| (x.hwnd, x.core, x.mon)).collect());
     let refit = |hwnd: HWND, m: &crate::ui::Mon| {
@@ -336,6 +344,13 @@ pub fn on_fullscreen(rect: RECT, on: bool) {
 }
 
 /// Put the islands back above the top bars (both are topmost windows).
+/// Re-fit the islands after a size or display setting changed.
+pub fn refit() {
+    with(|is| unsafe {
+        let _ = PostMessageW(is.hwnd, WM_REFIT, WPARAM(0), LPARAM(0));
+    });
+}
+
 pub fn raise() {
     with_all(|is| unsafe {
         let _ = SetWindowPos(is.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -361,14 +376,17 @@ fn sync_clock() {
 fn clock_tick() {
     let fired = sh(|s| s.timer.tick());
     if fired {
-        unsafe {
-            let _ = MessageBeep(MB_ICONASTERISK);
+        use std::sync::atomic::Ordering::Relaxed;
+        if crate::settings::TIMER_BEEP.load(Relaxed) {
+            unsafe {
+                let _ = MessageBeep(MB_ICONASTERISK);
+            }
         }
-        sh(|s| {
-            s.page = 1;
-            s.alert_at = Some(Instant::now());
-        });
-        with_all(|is| is.set_expanded(true));
+        if crate::settings::TIMER_POPUP.load(Relaxed) {
+            sh(|s| s.alert_at = Some(Instant::now()));
+            with_all(|is| is.set_expanded(true));
+            sh(|s| s.page = 1);
+        }
     }
     let mut touched = false;
     with_all(|is| touched |= is.tracking);
@@ -383,7 +401,9 @@ fn clock_tick() {
 
 impl Island {
     /// Put the island at the top-center of the display `rect` (with that display's scale).
-    fn place(&mut self, rect: RECT, scale: f32) {
+    fn place(&mut self, rect: RECT, mscale: f32) {
+        self.mscale = mscale;
+        let scale = mscale * crate::settings::size_factor();
         let (cw, ch) = ((CANVAS_W * scale).round() as i32, (CANVAS_H * scale).round() as i32);
         unsafe {
             if (cw, ch) != self.canvas {
@@ -423,6 +443,11 @@ impl Island {
         self.render();
     }
 
+    /// Where the pill's top edge is in the canvas: centered in the top bar.
+    fn top(&self) -> f32 {
+        ((BAR_H * self.mscale - COLLAPSED.1 * self.scale) / 2.0).max(0.0)
+    }
+
     fn progress(&self) -> f32 {
         ((self.w.pos - COLLAPSED.0 * self.scale) / ((EXPANDED.0 - COLLAPSED.0) * self.scale)).clamp(0.0, 1.0)
     }
@@ -459,6 +484,13 @@ impl Island {
         if expanded {
             self.refresh_backdrop();
         }
+        if expanded && !self.exp {
+            // Opening: maybe always start on a fixed page.
+            let sp = crate::settings::START_PAGE.load(std::sync::atomic::Ordering::Relaxed);
+            if sp > 0 && sh(|s| s.alert_at.is_none()) {
+                sh(|s| s.page = sp as usize - 1);
+            }
+        }
         if expanded != self.exp {
             self.exp = expanded;
             sh(|s| {
@@ -485,8 +517,9 @@ impl Island {
     /// Returns true once both springs have come to rest.
     fn tick(&mut self) -> bool {
         let dt = FRAME_MS as f32 / 1000.0;
-        self.w.step(dt);
-        self.h.step(dt);
+        let (k, d) = crate::settings::spring();
+        self.w.step_with(dt, k, d);
+        self.h.step_with(dt, k, d);
         if self.w.settled() && self.h.settled() {
             self.w.snap();
             self.h.snap();
@@ -505,7 +538,7 @@ impl Island {
     fn local(&self, px: i32, py: i32) -> (f32, f32) {
         let s = self.scale;
         let x = (self.canvas.0 as f32 - self.w.pos) / 2.0;
-        let y = TOP_MARGIN * s;
+        let y = self.top();
         ((px as f32 - x) / (s * ZOOM), (py as f32 - y) / (s * ZOOM))
     }
 
@@ -577,7 +610,7 @@ impl Island {
         let s = self.scale;
         let (w, h) = (self.w.pos, self.h.pos);
         let x = (cw as f32 - w) / 2.0;
-        let y = TOP_MARGIN * s;
+        let y = self.top();
         // Capsule while small, softer corners when big.
         let r = (h / 2.0).min(EXPANDED_RADIUS * s);
 
@@ -802,7 +835,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     };
                     let _ = TrackMouseEvent(&mut tme);
                     is.tracking = true;
-                    is.set_expanded(true);
+                    if !crate::settings::OPEN_ON_CLICK.load(std::sync::atomic::Ordering::Relaxed) {
+                        is.set_expanded(true);
+                    }
                 }
                 let h = is.hit_test(mx, my);
                 is.set_hover(h);
@@ -823,7 +858,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_MOUSEWHEEL => {
             let delta = (wp.0 >> 16) as i16;
             with_hwnd(hwnd, |is| {
-                if is.progress() > 0.5 && delta != 0 {
+                if is.progress() > 0.5 && delta != 0 && crate::settings::SCROLL_PAGES.load(std::sync::atomic::Ordering::Relaxed) {
                     let page = sh(|s| s.page);
                     let next = if delta < 0 { page + 1 } else { page + PAGES - 1 };
                     is.set_page(next);
@@ -835,7 +870,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_LBUTTONUP => {
             let (mx, my) = xy(lp);
             with_hwnd(hwnd, |is| {
-                if let Some(h) = is.hit_test(mx, my) {
+                if crate::settings::OPEN_ON_CLICK.load(std::sync::atomic::Ordering::Relaxed) && !is.exp {
+                    is.set_expanded(true); // click mode: the first click opens it
+                } else if let Some(h) = is.hit_test(mx, my) {
                     is.click(h);
                 }
             });
@@ -850,9 +887,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         // Clicking must never activate the window or change what is in front of what.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         m if m == WM_AIPANEL => {
-            if let Some((h, s)) = with_hwnd(hwnd, |is| (is.hwnd, is.scale)) {
-                crate::aipanel::toggle(h, s);
+            // The pop-up goes just under the open pill.
+            if let Some((h, s, below)) = with_hwnd(hwnd, |is| (is.hwnd, is.mscale, is.top() + EXPANDED.1 * is.scale)) {
+                crate::aipanel::toggle(h, s, below);
             }
+            LRESULT(0)
+        }
+        m if m == WM_REFIT => {
+            sync_monitors(); // size / displays setting changed
             LRESULT(0)
         }
         WM_HOTKEY => {

@@ -134,7 +134,8 @@ shows a short reason.
 | `src/timer.rs` | Timer state and page |
 | `src/resources.rs` | Resources page: CPU and memory graphs |
 | `src/ai.rs` | AI page: Claude / Codex / Antigravity launcher and usage limits (WinHTTP, `agy`) |
-| `src/aipanel.rs` | The AI settings pop-up (tool, refresh time, start at login) |
+| `src/aipanel.rs` | The settings pop-up (AI / Behavior / Display tabs), opened by the gear at the top left of the AI page |
+| `src/settings.rs` | Island options (open on hover or click, size, animation speed, start page, scroll, timer alerts, all displays), saved in `%LOCALAPPDATA%\HalfMac\settings.txt` |
 | `src/ui.rs` | Shared drawing helpers and icons |
 | `src/spring.rs` | Spring animation used everywhere |
 | `src/draw.rs` | Drawing helpers (rounded rect) |

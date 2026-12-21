@@ -17,6 +17,7 @@ mod resources;
 mod timer;
 mod popover;
 mod aipanel;
+mod settings;
 mod topbar;
 mod ui;
 

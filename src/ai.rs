@@ -32,12 +32,12 @@ use crate::ui::{Ctx, Hit, ACCENT};
 
 pub const WM_USAGE: u32 = WM_APP + 2;
 
-const BTN: (f32, f32, f32) = (18.0, 18.0, 52.0); // x, y, size (dp)
+const BTN: (f32, f32, f32) = (18.0, 31.0, 46.0); // x, y, size (dp)
 const TEXT_X: f32 = 84.0;
 const TEXT_W: f32 = 176.0;
 const MIN_GAP: Duration = Duration::from_secs(30);
-/// Settings (gear) button, top right of the page: x, y, w, h (dp).
-const GEAR: (f32, f32, f32, f32) = (230.0, 6.0, 26.0, 26.0);
+/// Settings (gear) button, top left corner of the page: x, y, w, h (dp).
+const GEAR: (f32, f32, f32, f32) = (9.0, 5.0, 24.0, 24.0);
 
 // ------------------------------------------------------------------ which tool
 
@@ -271,23 +271,37 @@ fn row(c: &mut Ctx, label: &str, win: Option<Window>, base: f32) {
     }
 }
 
-/// The settings button: a small round glass button with a fine gear (ring and eight teeth).
+/// The settings button: a filled gear (eight teeth, round hole) on a soft round hover plate.
 fn gear(c: &mut Ctx, hot: bool) {
+    use std::f32::consts::{PI, TAU};
     let (cx, cy) = (GEAR.0 + GEAR.2 / 2.0, GEAR.1 + GEAR.3 / 2.0);
-    c.rrect(GEAR.0, GEAR.1, GEAR.2, GEAR.3, GEAR.3 / 2.0, [255, 255, 255, if hot { 58 } else { 24 }]);
-    let col = [240, 240, 245, if hot { 255 } else { 205 }];
+    if hot {
+        c.rrect(GEAR.0, GEAR.1, GEAR.2, GEAR.3, GEAR.3 / 2.0, [255, 255, 255, 40]);
+    }
+    let col = [235, 235, 242, if hot { 255 } else { 190 }];
+    let (ro, ri, rh) = (7.4f32, 5.4f32, 2.5f32);
     let mut pb = PathBuilder::new();
+    // Outline: 8 teeth, each a flat-topped trapezoid.
+    let step = TAU / 8.0;
+    let mut first = true;
     for i in 0..8 {
-        let ang = i as f32 * std::f32::consts::FRAC_PI_4;
-        let (sn, cs) = ang.sin_cos();
-        pb.move_to(cx + cs * 4.4, cy + sn * 4.4);
-        pb.line_to(cx + cs * 6.1, cy + sn * 6.1);
+        let a = i as f32 * step - PI / 2.0;
+        for (da, r) in [(-0.40, ri), (-0.19, ro), (0.19, ro), (0.40, ri)] {
+            let (sn, cs) = (a + da * step).sin_cos();
+            let (x, y) = (cx + cs * r, cy + sn * r);
+            if first { pb.move_to(x, y); first = false; } else { pb.line_to(x, y); }
+        }
     }
+    pb.close();
+    // Hole, wound the other way so it cuts out.
+    for k in 0..16 {
+        let a = -(k as f32) * TAU / 16.0;
+        let (x, y) = (cx + a.cos() * rh, cy + a.sin() * rh);
+        if k == 0 { pb.move_to(x, y); } else { pb.line_to(x, y); }
+    }
+    pb.close();
     if let Some(p) = pb.finish() {
-        c.stroke(&p, 1.7, col, false);
-    }
-    if let Some(p) = crate::ui::arc_path(cx, cy, 3.1, 0.0, std::f32::consts::TAU - 0.001) {
-        c.stroke(&p, 1.5, col, false);
+        c.fill(&p, col);
     }
 }
 
@@ -301,9 +315,9 @@ pub fn draw(c: &mut Ctx, u: &LimitState, hover: Option<Hit>, logos: &[Option<Pix
     if c.fits(BTN.1 + BTN.2) {
         let lift = if hover == Some(Hit::Claude) { 24 } else { 0 };
         let [r, g, b] = tool.tile();
-        c.rrect(BTN.0, BTN.1, BTN.2, BTN.2, 13.0, [r + lift, g + lift, b + lift, 255]);
+        c.rrect(BTN.0, BTN.1, BTN.2, BTN.2, 12.0, [r + lift, g + lift, b + lift, 255]);
         if let Some(img) = &logos[Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0)] {
-            c.image(img, BTN.0 + 9.0, BTN.1 + 9.0, 34.0, 1.0);
+            c.image(img, BTN.0 + 8.0, BTN.1 + 8.0, 30.0, 1.0);
         }
     }
 
