@@ -1,0 +1,162 @@
+//! Shared drawing helpers for the island pages.
+//!
+//! All page layouts are written in "dp relative to the expanded pill's top-left"
+//! (the pill is 240x64 dp when open). `Ctx` converts that to canvas pixels, applies the
+//! fade-in, and skips nothing by itself: pages call `fits()` to avoid drawing a row
+//! while the pill is still too short to contain it.
+
+use tiny_skia::{
+    FillRule, LineCap, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, StrokeDash, Transform,
+};
+
+use crate::draw::rounded_rect;
+use crate::text::TextRenderer;
+
+pub const ACCENT: [u8; 3] = [217, 119, 87];
+
+/// Something the mouse can be over.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Hit {
+    /// Page dot on the right edge.
+    Dot(usize),
+    /// Media: 0 = previous, 1 = play/pause, 2 = next.
+    Media(usize),
+    /// Timer preset chips: 5m, 10m, 25m, +1m.
+    Chip(usize),
+    TimerPlay,
+    TimerReset,
+    /// A file chip in the tray.
+    Tray(usize),
+    TrayClear,
+    /// The Claude launch button.
+    Claude,
+}
+
+pub struct Ctx<'a> {
+    pub pm: &'a mut Pixmap,
+    pub text: Option<&'a mut TextRenderer>,
+    /// Pill left/top in canvas pixels, current size, DPI scale and fade (0..1).
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub s: f32,
+    pub fade: f32,
+}
+
+impl Ctx<'_> {
+    /// Has the pill grown tall enough to contain something at `ly` dp from its top?
+    pub fn fits(&self, ly: f32) -> bool {
+        ly * self.s <= self.h
+    }
+
+    /// dp (relative to pill) -> canvas pixels.
+    pub fn pt(&self, lx: f32, ly: f32) -> (f32, f32) {
+        (self.x + lx * self.s, self.y + ly * self.s)
+    }
+
+    fn paint(&self, rgba: [u8; 4]) -> Paint<'static> {
+        let mut p = Paint::default();
+        p.set_color_rgba8(rgba[0], rgba[1], rgba[2], (rgba[3] as f32 * self.fade).min(255.0) as u8);
+        p.anti_alias = true;
+        p
+    }
+
+    pub fn fill(&mut self, path: &Path, rgba: [u8; 4]) {
+        let p = self.paint(rgba);
+        self.pm.fill_path(path, &p, FillRule::Winding, Transform::identity(), None);
+    }
+
+    pub fn rrect(&mut self, lx: f32, ly: f32, w: f32, h: f32, r: f32, rgba: [u8; 4]) {
+        let (x, y) = self.pt(lx, ly);
+        if let Some(path) = rounded_rect(x, y, w * self.s, h * self.s, r * self.s) {
+            self.fill(&path, rgba);
+        }
+    }
+
+    pub fn stroke(&mut self, path: &Path, width_dp: f32, rgba: [u8; 4], dashed: bool) {
+        let p = self.paint(rgba);
+        let mut st = Stroke { width: width_dp * self.s, line_cap: LineCap::Round, ..Default::default() };
+        if dashed {
+            st.dash = StrokeDash::new(vec![4.0 * self.s, 4.0 * self.s], 0.0);
+        }
+        self.pm.stroke_path(path, &p, &st, Transform::identity(), None);
+    }
+
+    pub fn text(&mut self, t: &str, lx: f32, base: f32, size: f32, rgb: [u8; 3], alpha: f32, max_w: f32) {
+        let (x, y) = self.pt(lx, base);
+        let (s, fade) = (self.s, self.fade);
+        if let Some(tr) = self.text.as_deref_mut() {
+            tr.draw(self.pm, t, x, y, size * s, rgb, alpha * fade, max_w * s);
+        }
+    }
+
+    pub fn text_width(&mut self, t: &str, size: f32) -> f32 {
+        let s = self.s;
+        self.text.as_deref_mut().map_or(0.0, |tr| tr.width(t, size * s) / s)
+    }
+
+    /// Text centered horizontally on `cx` dp.
+    pub fn text_c(&mut self, t: &str, cx: f32, base: f32, size: f32, rgb: [u8; 3], alpha: f32) {
+        let w = self.text_width(t, size);
+        self.text(t, cx - w / 2.0, base, size, rgb, alpha, 400.0);
+    }
+}
+
+// ---- icons (canvas pixels, `s` = DPI scale) ----
+
+pub fn play_icon(cx: f32, cy: f32, s: f32) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    pb.move_to(cx - 4.0 * s, cy - 6.0 * s);
+    pb.line_to(cx - 4.0 * s, cy + 6.0 * s);
+    pb.line_to(cx + 6.0 * s, cy);
+    pb.close();
+    pb.finish()
+}
+
+pub fn pause_icon(cx: f32, cy: f32, s: f32) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    pb.push_rect(Rect::from_xywh(cx - 5.0 * s, cy - 6.0 * s, 3.5 * s, 12.0 * s)?);
+    pb.push_rect(Rect::from_xywh(cx + 1.5 * s, cy - 6.0 * s, 3.5 * s, 12.0 * s)?);
+    pb.finish()
+}
+
+/// Triangle plus a bar. `back` mirrors it for "previous".
+pub fn skip_icon(cx: f32, cy: f32, s: f32, back: bool) -> Option<Path> {
+    let d = if back { -1.0 } else { 1.0 };
+    let mut pb = PathBuilder::new();
+    pb.move_to(cx - 6.0 * d * s, cy - 5.5 * s);
+    pb.line_to(cx - 6.0 * d * s, cy + 5.5 * s);
+    pb.line_to(cx + 3.0 * d * s, cy);
+    pb.close();
+    let bar_x = if back { cx - 6.5 * s } else { cx + 4.0 * s };
+    pb.push_rect(Rect::from_xywh(bar_x, cy - 5.5 * s, 2.5 * s, 11.0 * s)?);
+    pb.finish()
+}
+
+/// A circular arc as a polyline. Angles in radians, 0 = 3 o'clock, `start` = -PI/2 is 12 o'clock.
+pub fn arc_path(cx: f32, cy: f32, r: f32, start: f32, sweep: f32) -> Option<Path> {
+    let steps = ((sweep.abs() / (std::f32::consts::TAU / 48.0)).ceil() as usize).max(2);
+    let mut pb = PathBuilder::new();
+    for i in 0..=steps {
+        let a = start + sweep * i as f32 / steps as f32;
+        let (px, py) = (cx + r * a.cos(), cy + r * a.sin());
+        if i == 0 {
+            pb.move_to(px, py);
+        } else {
+            pb.line_to(px, py);
+        }
+    }
+    pb.finish()
+}
+
+/// Simple eight-ray spark, drawn as strokes (used for the Claude button).
+pub fn spark_icon(cx: f32, cy: f32, r_in: f32, r_out: f32) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.0;
+        pb.move_to(cx + r_in * a.cos(), cy + r_in * a.sin());
+        pb.line_to(cx + r_out * a.cos(), cy + r_out * a.sin());
+    }
+    pb.finish()
+}

@@ -26,6 +26,10 @@ impl TextRenderer {
             .or_insert_with(|| self.font.rasterize(ch, px))
     }
 
+    pub fn width(&mut self, text: &str, px: f32) -> f32 {
+        text.chars().map(|c| self.advance(c, px)).sum()
+    }
+
     fn advance(&mut self, ch: char, px: f32) -> f32 {
         self.glyph(ch, px).0.advance_width
     }

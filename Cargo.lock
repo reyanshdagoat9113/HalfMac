@@ -198,6 +198,7 @@ dependencies = [
  "image",
  "tiny-skia",
  "windows",
+ "windows-core",
 ]
 
 [[package]]
