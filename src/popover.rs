@@ -263,6 +263,7 @@ impl Panel {
             // No tint and no captured background: truly see-through, with only a faint sheen.
             let tint = [232, 240, 255, 36];
             crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), None, tint, 120, true, s);
+            crate::glass::noise(c.pm, &path, 0.05);
             // Soft specular glow in the top-left corner, like light catching curved glass.
             let (cx, cy) = (bx + 46.0 * s, by + 18.0 * s);
             if let Some(sh) = tiny_skia::RadialGradient::new(

@@ -216,3 +216,30 @@ pub fn fill_glass(
         }
     }
 }
+
+thread_local! {
+    static NOISE: Pixmap = make_noise();
+}
+
+/// A 128 px tile of fine white and black grain, each speck with a random strength.
+fn make_noise() -> Pixmap {
+    let mut pm = Pixmap::new(128, 128).expect("noise tile");
+    let mut seed: u32 = 0x9E37_79B9;
+    for px in pm.data_mut().chunks_exact_mut(4) {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let a = (seed >> 16) as u8;
+        let v = if seed & 0x100 != 0 { a } else { 0 }; // premultiplied: white = a, black = 0
+        px.copy_from_slice(&[v, v, v, a]);
+    }
+    pm
+}
+
+/// Acrylic texture: a fine grain over the glass (`strength` ~0.04-0.09 is subtle).
+pub fn noise(pm: &mut Pixmap, path: &Path, strength: f32) {
+    NOISE.with(|n| {
+        let mut p = Paint::default();
+        p.anti_alias = true;
+        p.shader = tiny_skia::Pattern::new(n.as_ref(), SpreadMode::Repeat, FilterQuality::Nearest, strength, Transform::identity());
+        pm.fill_path(path, &p, FillRule::Winding, Transform::identity(), None);
+    });
+}
