@@ -8,7 +8,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use tiny_skia::Pixmap;
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -52,7 +51,6 @@ struct Panel {
     scale: f32,
     canvas: Canvas,
     text: Option<Rc<RefCell<TextRenderer>>>,
-    backdrop: Option<Pixmap>,
     visible: bool,
     vol: Option<(f32, bool)>,
     bri: Option<f32>,
@@ -109,7 +107,6 @@ pub fn init(bar: HWND) -> Result<()> {
                 scale,
                 canvas,
                 text: crate::text::shared(),
-                backdrop: None,
                 visible: false,
                 vol: None,
                 bri: None,
@@ -172,7 +169,6 @@ impl Panel {
             let x = sw - ((8.0 + M + BODY_W) * s).round() as i32;
             let y = ((BAR_H + 4.0 - M) * s).round() as i32;
             let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
-            self.backdrop = crate::glass::backdrop(x, y, self.canvas.w, self.canvas.h, 16.0, s);
         }
         self.vol = controls::volume();
         self.bri = controls::brightness();
@@ -259,8 +255,9 @@ impl Panel {
         }
         let (bx, by) = c.pt(0.0, 0.0);
         if let Some(path) = rounded_rect(bx, by, BODY_W * s, BODY_H * s, 24.0 * s) {
-            let tint = if self.backdrop.is_some() { [205, 215, 235, 52] } else { [120, 130, 150, 90] };
-            crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), self.backdrop.as_ref(), tint, 90, true, s);
+            // No tint and no captured background: truly see-through, with only a faint sheen.
+            let tint = [255, 255, 255, 8];
+            crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), None, tint, 70, true, s);
         }
 
         let none = |v: [u8; 4]| v;
