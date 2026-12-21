@@ -23,7 +23,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TR
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::draw::rounded_rect;
+use crate::media::{self, MediaInfo, WM_MEDIA};
 use crate::spring::Spring;
+use crate::text::TextRenderer;
 
 // Sizes in device-independent pixels (multiplied by the DPI scale at runtime).
 const CANVAS_W: f32 = 300.0;
@@ -46,6 +48,8 @@ struct Island {
     h: Spring,
     tracking: bool,
     timer_on: bool,
+    media: MediaInfo,
+    text: Option<TextRenderer>,
 }
 
 thread_local! {
@@ -118,11 +122,14 @@ pub fn run() -> Result<()> {
                 h: Spring::new(ch0),
                 tracking: false,
                 timer_on: false,
+                media: MediaInfo::EMPTY,
+                text: TextRenderer::load(),
             });
             i.borrow_mut().as_mut().unwrap().render();
         });
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        media::start(hwnd.0 as isize);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -163,6 +170,46 @@ impl Island {
         false
     }
 
+    /// Text inside the pill. It fades in as the pill grows, and a line is skipped
+    /// while it would still poke out of the bottom.
+    fn draw_content(&mut self, pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32) {
+        let s = self.scale;
+        let progress = ((w - COLLAPSED.0 * s) / ((EXPANDED.0 - COLLAPSED.0) * s)).clamp(0.0, 1.0);
+        let fade = progress * progress;
+        let Some(text) = self.text.as_mut() else { return };
+
+        // Small dot while collapsed and playing, so you can tell at a glance.
+        if self.media.playing && fade < 1.0 {
+            let mut p = Paint::default();
+            p.set_color_rgba8(52, 199, 89, ((1.0 - fade) * 255.0) as u8);
+            p.anti_alias = true;
+            let r = 3.0 * s;
+            if let Some(dot) = rounded_rect(x + 11.0 * s, y + h / 2.0 - r, r * 2.0, r * 2.0, r) {
+                pm.fill_path(&dot, &p, FillRule::Winding, Transform::identity(), None);
+            }
+        }
+        if fade <= 0.01 {
+            return;
+        }
+
+        let pad = 16.0 * s;
+        let max_w = w - pad * 2.0;
+        let (title, artist, title_alpha) = if self.media.active && !self.media.title.is_empty() {
+            (self.media.title.as_str(), self.media.artist.as_str(), 1.0)
+        } else {
+            ("Nothing playing", "", 0.55)
+        };
+
+        let title_base = y + 28.0 * s;
+        if title_base + 4.0 * s <= y + h {
+            text.draw(pm, title, x + pad, title_base, 14.0 * s, [255, 255, 255], fade * title_alpha, max_w);
+        }
+        let artist_base = y + 46.0 * s;
+        if !artist.is_empty() && artist_base + 4.0 * s <= y + h {
+            text.draw(pm, artist, x + pad, artist_base, 12.0 * s, [160, 160, 165], fade, max_w);
+        }
+    }
+
     fn render(&mut self) {
         let (cw, ch) = self.canvas;
         let Some(mut pm) = Pixmap::new(cw as u32, ch as u32) else { return };
@@ -179,6 +226,7 @@ impl Island {
         if let Some(path) = rounded_rect(x, y, w, h, r) {
             pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
         }
+        self.draw_content(&mut pm, x, y, w, h);
 
         // tiny-skia gives premultiplied RGBA; Windows wants premultiplied BGRA.
         let src = pm.data();
@@ -244,6 +292,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if let Some(is) = i.borrow_mut().as_mut() {
                     is.tracking = false;
                     is.set_expanded(false);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MEDIA => {
+            ISLAND.with(|i| {
+                if let Some(is) = i.borrow_mut().as_mut() {
+                    is.media = media::latest();
+                    is.render();
                 }
             });
             LRESULT(0)
