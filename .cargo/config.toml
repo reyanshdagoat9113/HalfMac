@@ -1,0 +1,4 @@
+# Release builds on Windows (MSVC) link the C runtime statically, so the exe runs on any
+# Windows 11 PC without the Visual C++ redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

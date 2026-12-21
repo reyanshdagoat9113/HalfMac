@@ -257,6 +257,25 @@ pub fn shutdown() {
     });
 }
 
+/// `--restore`: put the Windows taskbar back to how it was, without starting anything else.
+pub fn restore_taskbar() {
+    let saved = state_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(0);
+    unsafe {
+        let wins = taskbar_windows();
+        if let Some(&main) = wins.first() {
+            let mut abd = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: HWND(main as *mut c_void), ..Default::default() };
+            abd.lParam = LPARAM((saved & 0xFF) as isize);
+            SHAppBarMessage(ABM_SETSTATE, &mut abd);
+        }
+        for h in wins {
+            let _ = ShowWindow(HWND(h as *mut c_void), SW_SHOWNA);
+        }
+    }
+    if let Some(f) = state_file() {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
 /// Fullscreen app in front (game, video): keep the dock and its edge strip out of the way.
 pub fn set_suspended(on: bool) {
     with(|d| unsafe {
@@ -1114,13 +1133,15 @@ const CMD_REMOVE: usize = 3;
 const CMD_CLOSE: usize = 4;
 const CMD_ADD: usize = 5;
 const CMD_EMPTY: usize = 6;
+const CMD_AUTOSTART: usize = 7;
+const CMD_QUIT: usize = 8;
 
 /// A native pop-up menu at the mouse; returns the chosen command (0 = none).
-unsafe fn show_menu(hwnd: HWND, entries: &[(usize, String)]) -> usize {
+unsafe fn show_menu(hwnd: HWND, entries: &[(usize, String, bool)]) -> usize {
     let Ok(menu) = CreatePopupMenu() else { return 0 };
-    for (id, text) in entries {
+    for (id, text, checked) in entries {
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-        let _ = AppendMenuW(menu, MF_STRING, *id, PCWSTR(wide.as_ptr()));
+        let _ = AppendMenuW(menu, if *checked { MF_STRING | MF_CHECKED } else { MF_STRING }, *id, PCWSTR(wide.as_ptr()));
     }
     let _ = SetForegroundWindow(hwnd);
     let mut pt = POINT::default();
@@ -1132,21 +1153,30 @@ unsafe fn show_menu(hwnd: HWND, entries: &[(usize, String)]) -> usize {
 
 impl Dock {
     /// What to offer for a right-click at (px, py): the icon it hit and the menu entries.
-    fn menu_plan(&self, px: f32, py: f32) -> (Option<usize>, Vec<(usize, String)>) {
+    fn menu_plan(&self, px: f32, py: f32) -> (Option<usize>, Vec<(usize, String, bool)>) {
         let hit = self.hit(px, py);
-        let Some(i) = hit else { return (None, vec![(CMD_ADD, "Add App to Dock...".into())]) };
+        let Some(i) = hit else {
+            return (
+                None,
+                vec![
+                    (CMD_ADD, "Add App to Dock...".into(), false),
+                    (CMD_AUTOSTART, "Start at Login".into(), crate::startup::is_enabled()),
+                    (CMD_QUIT, "Quit my-windows".into(), false),
+                ],
+            );
+        };
         let it = &self.items[i];
-        let mut e = vec![(CMD_OPEN, "Open".to_string())];
+        let mut e = vec![(CMD_OPEN, "Open".to_string(), false)];
         if it.bin {
-            e.push((CMD_EMPTY, "Empty Recycle Bin".into()));
+            e.push((CMD_EMPTY, "Empty Recycle Bin".into(), false));
         } else {
             if !it.wins.is_empty() {
-                e.push((CMD_CLOSE, "Close".into()));
+                e.push((CMD_CLOSE, "Close".into(), false));
             }
             if self.pins.contains(&it.path) {
-                e.push((CMD_REMOVE, "Remove from Dock".into()));
+                e.push((CMD_REMOVE, "Remove from Dock".into(), false));
             } else {
-                e.push((CMD_KEEP, "Keep in Dock".into()));
+                e.push((CMD_KEEP, "Keep in Dock".into(), false));
             }
         }
         (Some(i), e)
@@ -1286,6 +1316,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                             }
                         }
                     });
+                } else if cmd == CMD_AUTOSTART {
+                    crate::startup::set(!crate::startup::is_enabled());
+                    with(|d| d.menu_open = false);
+                } else if cmd == CMD_QUIT {
+                    with(|d| d.menu_open = false);
+                    PostQuitMessage(0);
                 } else {
                     with(|d| {
                         d.menu_open = false;

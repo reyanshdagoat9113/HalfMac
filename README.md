@@ -4,6 +4,29 @@ Personal project: macOS-style shell pieces for Windows 11, written in Rust. Priv
 
 Inspired by the look of WacOS, but all code here is written from scratch.
 
+## Get it (GitHub Releases)
+
+Each release has a single `my-windows.exe` (no installer, no extra files, runs on any Windows 11 PC).
+
+1. Download `my-windows.exe` from the repo's **Releases** page and put it somewhere permanent (e.g. `C:\\Tools\\my-windows\\`).
+2. Double-click it. The first time, Windows SmartScreen says "Windows protected your PC" (the exe isn't signed):
+   click **More info**, then **Run anyway**.
+3. Right-click the empty part of the dock and tick **Start at Login** to have it come up after every restart.
+4. Update: quit it (dock right-click > **Quit my-windows**), replace the exe with the new one, run it.
+
+If the Windows taskbar is ever stuck hidden (for example after a crash), run `my-windows.exe --restore`.
+
+### Making a release
+
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+That starts the **Release** workflow (`.github/workflows/release.yml`): it builds on a Windows runner (static C runtime,
+icon embedded) and attaches `my-windows.exe` and its SHA-256 to a new GitHub Release. You can also run it by hand from
+the Actions tab to get the exe as a build artifact without publishing. The repo is private, so only you can download it.
+
 ## Run (on Windows 11)
 
 Needs Rust with the MSVC toolchain.
