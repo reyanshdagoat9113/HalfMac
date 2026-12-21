@@ -8,8 +8,8 @@ pub struct Spring {
 }
 
 impl Spring {
-    const STIFFNESS: f32 = 220.0;
-    const DAMPING: f32 = 22.0;
+    const STIFFNESS: f32 = 560.0;
+    const DAMPING: f32 = 42.0;
 
     pub fn new(value: f32) -> Self {
         Self { pos: value, vel: 0.0, target: value }

@@ -97,7 +97,6 @@ struct Dock {
     hidden: Vec<isize>,
     win_w_dp: f32,
     /// Blurred wallpaper behind the dock (it sits in its own strip, so it rarely changes).
-    backdrop: Option<Pixmap>,
     /// Current icon sizes (1.0 = resting), easing toward where the mouse wants them.
     cur: Vec<f32>,
     anim_on: bool,
@@ -212,7 +211,6 @@ pub fn init() -> Result<()> {
                 taskbar_state: 0,
                 hidden: Vec::new(),
                 win_w_dp,
-                backdrop: None,
                 cur: Vec::new(),
                 anim_on: false,
                 slide: 0.0,
@@ -449,9 +447,6 @@ impl Dock {
             let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, wx, wy, ww, wh, SWP_NOACTIVATE | SWP_NOZORDER);
             // Edge strip: the full width of the screen, 2 px tall, at the very bottom.
             let _ = SetWindowPos(self.edge, HWND_TOPMOST, 0, sh - 2, sw, 2, SWP_NOACTIVATE);
-            if self.shown {
-                self.backdrop = crate::glass::backdrop(wx, wy, ww, wh, 18.0, s);
-            }
         }
         self.render();
     }
@@ -517,10 +512,6 @@ impl Dock {
         self.shown = v;
         unsafe {
             if v {
-                // It now floats over whatever is on screen, so grab a fresh blurred background.
-                let mut r = RECT::default();
-                let _ = GetWindowRect(self.hwnd, &mut r);
-                self.backdrop = crate::glass::backdrop(r.left, r.top, self.canvas.w, self.canvas.h, 18.0, self.scale);
                 self.away = 0;
                 let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
                 let _ = SetWindowPos(self.edge, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -565,7 +556,7 @@ impl Dock {
         if d.abs() < 0.003 {
             self.slide = goal;
         } else {
-            self.slide += d * if self.shown { 0.26 } else { 0.2 };
+            self.slide += d * if self.shown { 0.55 } else { 0.3 };
             moving = true;
         }
         let t = self.targets();
@@ -620,7 +611,7 @@ impl Dock {
             clear.blend_mode = tiny_skia::BlendMode::Clear;
             clear.anti_alias = true;
             c.pm.fill_path(&path, &clear, FillRule::Winding, Transform::identity(), None);
-            glass_body(c.pm, &path, self.backdrop.as_ref(), bx, by, bw, bh, s);
+            glass_body(c.pm, &path, bx, by, bw, bh, s);
         }
 
         // Icons, sitting on the bottom of the dock and growing upward.
@@ -721,18 +712,17 @@ impl Dock {
 /// The liquid glass body, after the macOS dock: light frosted glass (the blurred wallpaper
 /// shows through), a bright thin rim that is strongest at the top, a soft sheen across the
 /// top half, and a little bounce light inside the bottom edge.
-fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, backdrop: Option<&Pixmap>, x: f32, y: f32, w: f32, h: f32, s: f32) {
+fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, x: f32, y: f32, w: f32, h: f32, s: f32) {
     let id = Transform::identity();
     // Blurred wallpaper + a light milky tint. Without the capture, fake the frost with a stronger tint.
-    let tint = if backdrop.is_some() { [255, 255, 255, 5] } else { [232, 238, 250, 24] };
-    crate::glass::fill_glass(pm, path, (x, y, w, h), backdrop, tint, 0, false, s);
+    // Fully see-through: no blur, no tint. Only the light on the edges shows.
     // Sheen: brighter at the top, fading toward the bottom.
-    fill_vgrad(pm, path, y, y + h, [255, 255, 255, 12], [255, 255, 255, 1]);
+    fill_vgrad(pm, path, y, y + h, [255, 255, 255, 7], [255, 255, 255, 0]);
     // Bounce light inside the bottom edge.
     if let Some(sh) = LinearGradient::new(
         Point::from_xy(x, y + h),
         Point::from_xy(x, y + h * 0.6),
-        vec![GradientStop::new(0.0, Color::from_rgba8(235, 242, 255, 12)), GradientStop::new(1.0, Color::from_rgba8(235, 242, 255, 0))],
+        vec![GradientStop::new(0.0, Color::from_rgba8(235, 242, 255, 8)), GradientStop::new(1.0, Color::from_rgba8(235, 242, 255, 0))],
         SpreadMode::Pad,
         id,
     ) {
@@ -745,9 +735,9 @@ fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, backdrop: Option<&Pixmap>
     let inset = 1.6 * s;
     if let Some(inner) = rounded_rect(x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, (BODY_R * s - inset).max(2.0)) {
         let mut p = Paint::default();
-        p.set_color_rgba8(255, 255, 255, 26);
+        p.set_color_rgba8(255, 255, 255, 16);
         p.anti_alias = true;
-        let stroke = tiny_skia::Stroke { width: 1.4 * s, ..Default::default() };
+        let stroke = tiny_skia::Stroke { width: 0.8 * s, ..Default::default() };
         pm.stroke_path(&inner, &p, &stroke, id, None);
     }
     // Outline: bright at the top, softer along the sides, with a glint at the bottom-right.
@@ -765,7 +755,7 @@ fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, backdrop: Option<&Pixmap>
         let mut p = Paint::default();
         p.anti_alias = true;
         p.shader = sh;
-        let stroke = tiny_skia::Stroke { width: (1.3 * s).max(1.0), ..Default::default() };
+        let stroke = tiny_skia::Stroke { width: (0.75 * s).max(1.0), ..Default::default() };
         pm.stroke_path(path, &p, &stroke, id, None);
     }
 }

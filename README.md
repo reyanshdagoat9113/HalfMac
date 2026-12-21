@@ -44,9 +44,8 @@ or Wi-Fi. Hidden while a fullscreen app (game, video) is in front.
 - Laid out like the Mac dock: big bare icons packed close, in a low capsule only a little taller than they are.
   They grow smoothly near the mouse (a short animation that only runs while they move) and a small frosted
   bubble with the app name appears above the hovered one.
-- Look: light frosted liquid glass. The wallpaper behind is blurred through it, with a bright thin outline
-  (strongest on top), a sheen across the top half, a faint inner edge glow and bounce light along the bottom.
-  It's very clear: only a whisper of tint. If the screen can't be captured for the blur, it falls back to a frosted tint.
+- Look: fully see-through liquid glass: no tint and no blur, just a thin bright outline (strongest on top), a hint of
+  sheen on the top, a faint inner edge glow and a little bounce light along the bottom.
 - Click: opens the app, or brings its window forward (restores it if minimized).
 - Light: no polling. Window open/close events (debounced) refresh the list; it only redraws on mouse movement.
 - The taskbar can't pop back: it's auto-hidden, hidden, and a small watcher on Explorer's taskbar thread hides it
