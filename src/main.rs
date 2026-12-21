@@ -11,10 +11,10 @@ mod island;
 mod media;
 mod spring;
 mod text;
+mod resources;
 mod timer;
 mod popover;
 mod topbar;
-mod tray;
 mod ui;
 
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};

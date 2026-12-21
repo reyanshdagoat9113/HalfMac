@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use crate::ui::{arc_path, pause_icon, play_icon, Ctx, Hit, ACCENT};
 
 /// (x dp, label, seconds). The last one ("+1m") adds time instead of starting a preset.
-const CHIPS: [(f32, &str, u64); 4] = [(20.0, "5m", 300), (60.0, "10m", 600), (100.0, "25m", 1500), (140.0, "+1m", 60)];
-const CHIP_W: f32 = 36.0;
+const CHIPS: [(f32, &str, u64); 5] = [(12.0, "2m", 120), (46.0, "5m", 300), (80.0, "10m", 600), (114.0, "20m", 1200), (148.0, "+1m", 60)];
+const CHIP_W: f32 = 32.0;
 const CHIP_Y: f32 = 58.0;
 const CHIP_H: f32 = 19.0;
 const PLAY: (f32, f32) = (212.0, 38.0);
@@ -103,7 +103,7 @@ impl Timer {
 
     pub fn click(&mut self, hit: Hit) {
         match hit {
-            Hit::Chip(i) if i < 3 => self.start(CHIPS[i].2),
+            Hit::Chip(i) if i < 4 => self.start(CHIPS[i].2),
             Hit::Chip(i) => self.add(CHIPS[i].2),
             Hit::TimerPlay => self.toggle(),
             Hit::TimerReset => self.reset(),

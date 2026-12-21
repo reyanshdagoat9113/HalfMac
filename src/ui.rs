@@ -46,9 +46,6 @@ pub enum Hit {
     Chip(usize),
     TimerPlay,
     TimerReset,
-    /// A file chip in the tray.
-    Tray(usize),
-    TrayClear,
     /// The Claude launch button.
     Claude,
 }
@@ -249,20 +246,16 @@ pub fn draw_nav(c: &mut Ctx, page: usize, hover: Option<Hit>) {
                     c.stroke(&p, 1.4, [255, 255, 255, a], false);
                 }
             }
-            // Tray: arrow into a tray.
+            // Resources: little bar chart.
             2 => {
-                let mut pb = PathBuilder::new();
-                pb.move_to(cx - 5.0 * s, cy + 0.5 * s);
-                pb.line_to(cx - 5.0 * s, cy + 4.5 * s);
-                pb.line_to(cx + 5.0 * s, cy + 4.5 * s);
-                pb.line_to(cx + 5.0 * s, cy + 0.5 * s);
-                pb.move_to(cx, cy - 5.0 * s);
-                pb.line_to(cx, cy + 2.0 * s);
-                pb.move_to(cx - 3.0 * s, cy - 1.0 * s);
-                pb.line_to(cx, cy + 2.0 * s);
-                pb.line_to(cx + 3.0 * s, cy - 1.0 * s);
-                if let Some(p) = pb.finish() {
-                    c.stroke(&p, 1.5, [255, 255, 255, a], false);
+                for (k, hgt) in [4.0f32, 8.0, 6.0, 10.0].iter().enumerate() {
+                    let bx = cx - 6.0 * s + k as f32 * 4.0 * s;
+                    let mut pb = PathBuilder::new();
+                    pb.move_to(bx, cy + 5.0 * s);
+                    pb.line_to(bx, cy + 5.0 * s - hgt * s);
+                    if let Some(p) = pb.finish() {
+                        c.stroke(&p, 2.0, [255, 255, 255, a], false);
+                    }
                 }
             }
             // Claude: the real starburst.

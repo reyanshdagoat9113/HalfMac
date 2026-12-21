@@ -39,8 +39,8 @@ Four pages. Switch with the mouse wheel, or click the tab icons on the right edg
 | Page | What it does |
 |---|---|
 | Media | Album art, title, artist, previous / play-pause / next |
-| Timer | Tap 5m, 10m or 25m to start, `+1m` to add time, play/pause, stop. Shows the countdown in the small island, beeps and pops open when done |
-| Tray | Drop files on the island to park them. Drag a chip out to any app or folder, click to open, right-click to remove, x to clear |
+| Timer | Tap 2m, 5m, 10m or 20m to start, `+1m` to add time, play/pause, stop. Shows the countdown in the small island, beeps and pops open when done |
+| Resources | Live CPU and memory graphs with the percentage (sampled once a second, only while this page is open) |
 | Claude | Button to open the Claude app (also `Ctrl+Alt+C`), plus your real 5-hour and weekly usage: percent used and time until reset |
 
 Usage comes from Anthropic's usage endpoint (unofficial, the one behind Claude's Usage page), using the
@@ -54,7 +54,6 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 - Nothing runs while idle: the animation timer only runs while the pill moves, the 500 ms clock only
   while a timer counts down.
 - One reused drawing buffer, no web views, no UI framework.
-- Tray keeps file paths only (never reads or copies files).
 - Usage check is a single small request every 5 minutes on a low-priority thread, using Windows' built-in WinHTTP.
 
 ## Layout
@@ -72,7 +71,7 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 | `src/media.rs` | Now-playing info from Windows media controls (background thread) |
 | `src/text.rs` | Text drawing (fontdue + Segoe UI) |
 | `src/timer.rs` | Timer state and page |
-| `src/tray.rs` | File tray: drop in, drag out |
+| `src/resources.rs` | Resources page: CPU and memory graphs |
 | `src/claude.rs` | Claude button and usage limits (WinHTTP) |
 | `src/ui.rs` | Shared drawing helpers and icons |
 | `src/spring.rs` | Spring animation used everywhere |
@@ -83,7 +82,7 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 1. [x] Island: pill, hover expand, spring animation
 2. [x] Island content: text + now-playing (Windows media session API)
    - [x] album art, play/pause/skip buttons
-   - [x] timers, file tray, Claude button + Claude Code usage
+   - [x] timers, resources, Claude button + Claude Code usage
 3. [x] Top bar: reserves screen space, app name, Wi-Fi, battery, clock
 4. [ ] Dock: pinned apps, icons, hover zoom
 5. [ ] Dock: running-app tracking, hide the Windows taskbar

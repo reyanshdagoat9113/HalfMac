@@ -7,7 +7,7 @@
 //! - Hover expands it with a spring animation. The animation timer only runs while the
 //!   pill is moving, and the 500 ms clock only runs while a timer is counting, so the
 //!   idle cost is ~0.
-//! - Four pages (media, timer, file tray, Claude). Switch with the mouse wheel or the
+//! - Four pages (media, timer, resources, Claude). Switch with the mouse wheel or the
 //!   dots on the right edge.
 
 use std::cell::RefCell;
@@ -17,19 +17,18 @@ use std::ptr::null_mut;
 use std::time::{Duration, Instant};
 
 use tiny_skia::{Color, FillRule, FilterQuality, IntSize, Paint, Pattern, Pixmap, SpreadMode, Transform};
-use windows::core::{w, Result, PCWSTR};
+use windows::core::{w, Result};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Ole::{IDropTarget, OleInitialize, RegisterDragDrop};
+use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE,
+    RegisterHotKey, TrackMouseEvent, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE,
     TRACKMOUSEEVENT,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::claude::{self, LimitState, WM_USAGE};
@@ -39,7 +38,7 @@ use crate::spring::Spring;
 use crate::text::TextRenderer;
 use std::rc::Rc;
 use crate::timer::{self, Timer};
-use crate::tray::{self, Tray};
+use crate::resources::Resources;
 use crate::ui::{draw_nav, nav_hit, pause_icon, play_icon, skip_icon, Ctx, Hit, ACCENT, BAR_H, PILL_H, PILL_W};
 
 // Sizes in device-independent pixels (multiplied by the DPI scale at runtime).
@@ -56,6 +55,7 @@ const OUTLINE_A: u8 = 180;
 
 const TIMER_ANIM: usize = 1;
 const TIMER_CLOCK: usize = 2;
+const TIMER_RES: usize = 3;
 const FRAME_MS: u32 = 16;
 const CLOCK_MS: u32 = 500;
 const PAGES: usize = 4;
@@ -75,19 +75,17 @@ struct Island {
     tracking: bool,
     anim_on: bool,
     clock_on: bool,
+    res_on: bool,
     page: usize,
     hover: Option<Hit>,
     // page state
     media: MediaInfo,
     art: Option<Pixmap>,
     timer: Timer,
-    tray: Tray,
+    res: Resources,
     usage: LimitState,
     // interaction state
     alert_at: Option<Instant>,
-    drag_in: bool,
-    dragging_out: bool,
-    press: Option<(usize, i32, i32)>,
     text: Option<Rc<RefCell<TextRenderer>>>,
     logo: Option<Pixmap>,
     /// Blurred screen behind the whole window, for the acrylic look.
@@ -171,17 +169,15 @@ pub fn init() -> Result<()> {
                 tracking: false,
                 anim_on: false,
                 clock_on: false,
+                res_on: false,
                 page: 0,
                 hover: None,
                 media: MediaInfo::EMPTY,
                 art: None,
                 timer: Timer::new(),
-                tray: Tray::new(),
+                res: Resources::new(),
                 usage: LimitState::Loading,
                 alert_at: None,
-                drag_in: false,
-                dragging_out: false,
-                press: None,
                 text: crate::text::shared(),
                 logo: crate::ui::load_logo(),
                 backdrop: None,
@@ -193,10 +189,8 @@ pub fn init() -> Result<()> {
             is.render();
         });
 
-        // Drag-and-drop of files onto the island (the tray).
+        // COM (needed for the audio controls).
         let _ = OleInitialize(None);
-        let target: IDropTarget = tray::DropTarget.into();
-        let _ = RegisterDragDrop(hwnd, &target);
 
         // Ctrl+Alt+C opens Claude. Silently skipped if another app already owns the combo.
         let _ = RegisterHotKey(hwnd, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'C' as u32);
@@ -228,53 +222,6 @@ pub fn set_visible(visible: bool) {
     });
 }
 
-// ---------------------------------------------------------------- drag & drop hooks
-// Called from the OLE drop target (same thread, outside any borrow of the island).
-
-pub fn drag_enter() -> bool {
-    with(|is| {
-        if is.dragging_out {
-            return false;
-        }
-        is.drag_in = true;
-        is.page = 2;
-        is.hover = None;
-        is.set_expanded(true);
-        true
-    })
-    .unwrap_or(false)
-}
-
-pub fn drag_accepting() -> bool {
-    with(|is| !is.dragging_out).unwrap_or(false)
-}
-
-pub fn drag_leave() {
-    with(|is| {
-        is.drag_in = false;
-        if !is.tracking && is.alert_at.is_none() {
-            is.set_expanded(false);
-        }
-        is.render();
-    });
-}
-
-pub fn drop_files(files: Vec<String>) -> bool {
-    with(|is| {
-        if is.dragging_out {
-            return false;
-        }
-        for f in files {
-            is.tray.add(f);
-        }
-        is.drag_in = false;
-        is.page = 2;
-        is.render();
-        true
-    })
-    .unwrap_or(false)
-}
-
 // ---------------------------------------------------------------- the island itself
 
 impl Island {
@@ -287,6 +234,22 @@ impl Island {
             let mut r = RECT::default();
             let _ = GetWindowRect(self.hwnd, &mut r);
             self.backdrop = crate::glass::backdrop(r.left, r.top, self.canvas.0, self.canvas.1, 14.0, self.scale);
+        }
+    }
+
+    /// Sample CPU/memory once a second, only while the Resources page is showing.
+    fn sync_res(&mut self) {
+        let need = self.page == 2 && self.h.target > COLLAPSED.1 * self.scale + 1.0;
+        unsafe {
+            if need && !self.res_on {
+                self.res.sample();
+                SetTimer(self.hwnd, TIMER_RES, 1000, None);
+                self.res_on = true;
+            } else if !need && self.res_on {
+                let _ = KillTimer(self.hwnd, TIMER_RES);
+                self.res.pause();
+                self.res_on = false;
+            }
         }
     }
 
@@ -304,6 +267,7 @@ impl Island {
             unsafe { SetTimer(self.hwnd, TIMER_ANIM, FRAME_MS, None) };
             self.anim_on = true;
         }
+        self.sync_res();
     }
 
     /// Run the 500 ms clock only while it has something to do.
@@ -379,7 +343,6 @@ impl Island {
                 (0..3).find(|&i| (lx - media_btn_x(i)).abs() <= 17.0 && (ly - BTN_Y).abs() <= 13.0).map(Hit::Media)
             }
             1 => timer::hit(lx, ly),
-            2 => tray::hit(&self.tray, lx, ly),
             3 => claude::hit(lx, ly),
             _ => None,
         }
@@ -398,6 +361,7 @@ impl Island {
         if self.page == 3 {
             claude::refresh();
         }
+        self.sync_res();
         self.render();
     }
 
@@ -414,9 +378,7 @@ impl Island {
                 }
                 self.sync_clock();
             }
-            Hit::TrayClear => self.tray.clear(),
             Hit::Claude => claude::launch(),
-            Hit::Tray(_) => {} // handled on mouse-up (open) or by dragging
         }
         self.render();
     }
@@ -459,11 +421,10 @@ impl Island {
             media: &self.media,
             art: self.art.as_ref(),
             timer: &self.timer,
-            tray: &self.tray,
+            res: &self.res,
             usage: &self.usage,
             page: self.page,
             hover: self.hover,
-            drag_in: self.drag_in,
         };
         let mut text_guard = self.text.as_ref().map(|t| t.borrow_mut());
         let mut ctx = Ctx { pm: &mut pm, text: text_guard.as_deref_mut(), logo: self.logo.as_ref(), x, y, w, h, s, fade: progress * progress, style: Default::default() };
@@ -523,11 +484,10 @@ struct View<'a> {
     media: &'a MediaInfo,
     art: Option<&'a Pixmap>,
     timer: &'a Timer,
-    tray: &'a Tray,
+    res: &'a Resources,
     usage: &'a LimitState,
     page: usize,
     hover: Option<Hit>,
-    drag_in: bool,
 }
 
 fn draw_content(c: &mut Ctx, v: &View) {
@@ -554,7 +514,7 @@ fn draw_content(c: &mut Ctx, v: &View) {
     match v.page {
         0 => draw_media(c, v),
         1 => timer::draw(c, v.timer, v.hover),
-        2 => tray::draw(c, v.tray, v.hover, v.drag_in),
+        2 => crate::resources::draw(c, v.res),
         _ => claude::draw(c, v.usage, v.hover),
     }
 
@@ -631,7 +591,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         WM_MOUSEMOVE => {
             let (mx, my) = xy(lp);
-            let mut drag_path: Option<String> = None;
             with(|is| {
                 if !is.tracking {
                     let mut tme = TRACKMOUSEEVENT {
@@ -646,35 +605,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 let h = is.hit_test(mx, my);
                 is.set_hover(h);
-
-                // Left button held on a tray chip and moved a bit: start a real file drag.
-                if wp.0 & 1 != 0 {
-                    if let Some((idx, x0, y0)) = is.press {
-                        if (mx - x0).pow(2) + (my - y0).pow(2) > 36 {
-                            is.press = None;
-                            if let Some(it) = is.tray.items.get(idx) {
-                                drag_path = Some(it.path.clone());
-                                is.dragging_out = true;
-                            }
-                        }
-                    }
-                }
             });
-            if let Some(path) = drag_path {
-                // DoDragDrop runs its own message loop, so no borrow may be held here.
-                let _ = ReleaseCapture();
-                let ok = tray::drag_out(&path);
-                with(|is| {
-                    is.dragging_out = false;
-                    if ok {
-                        is.tray.remove_path(&path);
-                    }
-                    is.tracking = false;
-                    is.hover = None;
-                    is.set_expanded(false);
-                    is.render();
-                });
-            }
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
@@ -682,7 +613,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 is.tracking = false;
                 is.hover = None;
                 is.alert_at = None;
-                is.press = None;
                 is.set_expanded(false);
                 is.sync_clock();
                 is.render();
@@ -699,56 +629,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
             LRESULT(0)
         }
-        WM_LBUTTONDOWN => {
-            let (mx, my) = xy(lp);
-            with(|is| {
-                if let Some(Hit::Tray(i)) = is.hit_test(mx, my) {
-                    is.press = Some((i, mx, my));
-                    let _ = SetCapture(hwnd); // keep getting moves if the cursor leaves while dragging
-                }
-            });
-            LRESULT(0)
-        }
         WM_LBUTTONUP => {
             let (mx, my) = xy(lp);
-            let mut open: Option<String> = None;
-            let _ = ReleaseCapture();
             with(|is| {
-                let hit = is.hit_test(mx, my);
-                if let Some((idx, _, _)) = is.press.take() {
-                    // A click (no drag) on a tray chip opens the file.
-                    if hit == Some(Hit::Tray(idx)) {
-                        open = is.tray.items.get(idx).map(|i| i.path.clone());
-                    }
-                } else if let Some(h) = hit {
+                if let Some(h) = is.hit_test(mx, my) {
                     is.click(h);
                 }
             });
-            if let Some(path) = open {
-                let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-                ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL);
-            }
             LRESULT(0)
         }
-        // Right-click a tray chip to remove it; right-click anywhere else quits
-        // (the island has no taskbar entry).
+        // The island has no taskbar entry: right-click quits.
         WM_RBUTTONUP => {
-            let (mx, my) = xy(lp);
-            let removed = with(|is| match is.hit_test(mx, my) {
-                Some(Hit::Tray(i)) => {
-                    if let Some(it) = is.tray.items.get(i) {
-                        let p = it.path.clone();
-                        is.tray.remove_path(&p);
-                    }
-                    is.render();
-                    true
-                }
-                _ => false,
-            })
-            .unwrap_or(false);
-            if !removed {
-                PostQuitMessage(0);
-            }
+            PostQuitMessage(0);
             LRESULT(0)
         }
         // Clicking must never activate the window or change what is in front of what.
@@ -783,6 +675,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 TIMER_CLOCK => {
                     with(|is| is.clock_tick());
+                }
+                TIMER_RES => {
+                    with(|is| {
+                        is.res.sample();
+                        is.render();
+                    });
                 }
                 _ => {}
             }
