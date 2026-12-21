@@ -24,7 +24,7 @@ const CHIP: f32 = 36.0;
 const CHIP_X: f32 = 12.0;
 const CHIP_Y: f32 = 14.0;
 const CHIP_STEP: f32 = 42.0;
-const CLEAR: (f32, f32) = (214.0, 32.0);
+const CLEAR: (f32, f32) = (196.0, 32.0);
 
 pub struct Item {
     pub path: String,
@@ -98,12 +98,12 @@ pub fn draw(c: &mut Ctx, t: &Tray, hover: Option<Hit>, drag_over: bool) {
             let a = if drag_over { 200 } else { 60 };
             let (x, y) = c.pt(12.0, 12.0);
             let s = c.s;
-            if let Some(p) = crate::draw::rounded_rect(x, y, 206.0 * s, 40.0 * s, 12.0 * s) {
+            if let Some(p) = crate::draw::rounded_rect(x, y, 188.0 * s, 40.0 * s, 12.0 * s) {
                 let col = if drag_over { [ACCENT[0], ACCENT[1], ACCENT[2], a] } else { [255, 255, 255, a] };
                 c.stroke(&p, 1.2, col, true);
             }
             let msg = if drag_over { "Release to add" } else { "Drop files here" };
-            c.text_c(msg, 115.0, 36.0, 12.0, [255, 255, 255], if drag_over { 0.95 } else { 0.5 });
+            c.text_c(msg, 106.0, 36.0, 12.0, [255, 255, 255], if drag_over { 0.95 } else { 0.5 });
         }
         return;
     }
@@ -121,7 +121,7 @@ pub fn draw(c: &mut Ctx, t: &Tray, hover: Option<Hit>, drag_over: bool) {
     }
     if t.items.len() > VISIBLE {
         let more = format!("+{}", t.items.len() - VISIBLE);
-        c.text(&more, CHIP_X + CHIP_STEP * VISIBLE as f32 + 2.0, 36.0, 12.0, [170, 170, 175], 1.0, 30.0);
+        c.text(&more, CHIP_X + CHIP_STEP * VISIBLE as f32 - 4.0, 36.0, 12.0, [170, 170, 175], 1.0, 18.0);
     }
 
     // Clear-all button: a small "x".

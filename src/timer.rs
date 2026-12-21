@@ -10,8 +10,8 @@ const CHIPS: [(f32, &str, u64); 4] = [(16.0, "5m", 300), (48.0, "10m", 600), (80
 const CHIP_W: f32 = 28.0;
 const CHIP_Y: f32 = 44.0;
 const CHIP_H: f32 = 14.0;
-const PLAY: (f32, f32) = (176.0, 30.0);
-const RESET: (f32, f32) = (206.0, 30.0);
+const PLAY: (f32, f32) = (158.0, 30.0);
+const RESET: (f32, f32) = (188.0, 30.0);
 
 pub struct Timer {
     remaining: Duration,
@@ -132,7 +132,7 @@ pub fn draw(c: &mut Ctx, t: &Timer, hover: Option<Hit>) {
     // Big time (or "Done").
     if c.fits(40.0) {
         if t.done {
-            c.text("Done", 16.0, 36.0, 26.0, ACCENT, 1.0, 140.0);
+            c.text("Done", 16.0, 36.0, 26.0, ACCENT, 1.0, 100.0);
         } else {
             let alpha = if t.active() { 1.0 } else { 0.4 };
             c.text(&t.label(), 16.0, 36.0, 26.0, [255, 255, 255], alpha, 140.0);

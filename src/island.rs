@@ -39,7 +39,7 @@ use crate::spring::Spring;
 use crate::text::TextRenderer;
 use crate::timer::{self, Timer};
 use crate::tray::{self, Tray};
-use crate::ui::{pause_icon, play_icon, skip_icon, Ctx, Hit, ACCENT};
+use crate::ui::{draw_nav, nav_hit, pause_icon, play_icon, skip_icon, Ctx, Hit, ACCENT};
 
 // Sizes in device-independent pixels (multiplied by the DPI scale at runtime).
 const CANVAS_W: f32 = 300.0;
@@ -328,10 +328,8 @@ impl Island {
             return None;
         }
         let (lx, ly) = self.local(px, py);
-        for i in 0..PAGES {
-            if (lx - 233.0).abs() <= 6.0 && (ly - dot_y(i)).abs() <= 5.0 {
-                return Some(Hit::Dot(i));
-            }
+        if let Some(i) = nav_hit(lx, ly) {
+            return Some(Hit::Tab(i));
         }
         match self.page {
             0 if self.media.active => {
@@ -359,7 +357,7 @@ impl Island {
 
     fn click(&mut self, hit: Hit) {
         match hit {
-            Hit::Dot(i) => return self.set_page(i),
+            Hit::Tab(i) => return self.set_page(i),
             Hit::Media(0) => media::send(Cmd::Prev),
             Hit::Media(1) => media::send(Cmd::PlayPause),
             Hit::Media(_) => media::send(Cmd::Next),
@@ -448,12 +446,8 @@ impl Island {
     }
 }
 
-fn dot_y(i: usize) -> f32 {
-    17.0 + 10.0 * i as f32
-}
-
 fn media_btn_x(i: usize) -> f32 {
-    143.0 + [-34.0, 0.0, 34.0][i]
+    134.0 + [-34.0, 0.0, 34.0][i]
 }
 
 // ---------------------------------------------------------------- drawing
@@ -495,13 +489,7 @@ fn draw_content(c: &mut Ctx, v: &View) {
         _ => claude::draw(c, v.usage, v.hover),
     }
 
-    // Page dots, right edge.
-    if c.fits(54.0) {
-        for i in 0..PAGES {
-            let a = if i == v.page { 235 } else if v.hover == Some(Hit::Dot(i)) { 150 } else { 70 };
-            c.rrect(231.0, dot_y(i) - 2.0, 4.0, 4.0, 2.0, [255, 255, 255, a]);
-        }
-    }
+    draw_nav(c, v.page, v.hover);
 }
 
 fn draw_media(c: &mut Ctx, v: &View) {
@@ -536,10 +524,10 @@ fn draw_media(c: &mut Ctx, v: &View) {
     }
 
     if c.fits(28.0) {
-        c.text(&m.title, 60.0, 24.0, 13.0, [255, 255, 255], 1.0, 166.0);
+        c.text(&m.title, 60.0, 24.0, 13.0, [255, 255, 255], 1.0, 148.0);
     }
     if !m.artist.is_empty() && c.fits(42.0) {
-        c.text(&m.artist, 60.0, 38.0, 11.0, [160, 160, 165], 1.0, 166.0);
+        c.text(&m.artist, 60.0, 38.0, 11.0, [160, 160, 165], 1.0, 148.0);
     }
 
     if c.fits(60.0) {

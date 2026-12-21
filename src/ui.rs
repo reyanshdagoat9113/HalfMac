@@ -17,8 +17,8 @@ pub const ACCENT: [u8; 3] = [217, 119, 87];
 /// Something the mouse can be over.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
-    /// Page dot on the right edge.
-    Dot(usize),
+    /// Page tab on the right edge.
+    Tab(usize),
     /// Media: 0 = previous, 1 = play/pause, 2 = next.
     Media(usize),
     /// Timer preset chips: 5m, 10m, 25m, +1m.
@@ -159,4 +159,81 @@ pub fn spark_icon(cx: f32, cy: f32, r_in: f32, r_out: f32) -> Option<Path> {
         pb.line_to(cx + r_out * a.cos(), cy + r_out * a.sin());
     }
     pb.finish()
+}
+
+// ---- page tabs (right edge) ----
+
+/// The tab column starts here (dp). Page content stays left of about 208.
+pub const NAV_X: f32 = 214.0;
+const PILL_H: f32 = 64.0;
+const TABS: usize = 4;
+
+/// Each tab owns a full-height slice of the right edge (24 x 16 dp), so it is easy to hit.
+pub fn nav_hit(lx: f32, ly: f32) -> Option<usize> {
+    if lx >= NAV_X && (0.0..PILL_H).contains(&ly) {
+        Some(((ly / (PILL_H / TABS as f32)) as usize).min(TABS - 1))
+    } else {
+        None
+    }
+}
+
+pub fn draw_nav(c: &mut Ctx, page: usize, hover: Option<Hit>) {
+    if !c.fits(PILL_H - 2.0) {
+        return;
+    }
+    let step = PILL_H / TABS as f32;
+    for i in 0..TABS {
+        let top = step * i as f32;
+        let active = i == page;
+        let bg = if active { 42 } else if hover == Some(Hit::Tab(i)) { 22 } else { 0 };
+        if bg > 0 {
+            c.rrect(NAV_X + 2.0, top + 1.5, 22.0, step - 3.0, 7.0, [255, 255, 255, bg]);
+        }
+        let a = if active { 255 } else if hover == Some(Hit::Tab(i)) { 200 } else { 120 };
+        let (cx, cy) = c.pt(NAV_X + 13.0, top + step / 2.0);
+        let s = c.s;
+        match i {
+            // Media: play triangle.
+            0 => {
+                if let Some(p) = play_icon(cx, cy, s * 0.62) {
+                    c.fill(&p, [255, 255, 255, a]);
+                }
+            }
+            // Timer: clock face.
+            1 => {
+                if let Some(p) = arc_path(cx, cy, 4.6 * s, 0.0, std::f32::consts::TAU) {
+                    c.stroke(&p, 1.4, [255, 255, 255, a], false);
+                }
+                let mut pb = PathBuilder::new();
+                pb.move_to(cx, cy - 3.0 * s);
+                pb.line_to(cx, cy);
+                pb.line_to(cx + 2.4 * s, cy + 1.4 * s);
+                if let Some(p) = pb.finish() {
+                    c.stroke(&p, 1.3, [255, 255, 255, a], false);
+                }
+            }
+            // Tray: arrow into a tray.
+            2 => {
+                let mut pb = PathBuilder::new();
+                pb.move_to(cx - 4.5 * s, cy + 0.5 * s);
+                pb.line_to(cx - 4.5 * s, cy + 4.0 * s);
+                pb.line_to(cx + 4.5 * s, cy + 4.0 * s);
+                pb.line_to(cx + 4.5 * s, cy + 0.5 * s);
+                pb.move_to(cx, cy - 4.5 * s);
+                pb.line_to(cx, cy + 1.8 * s);
+                pb.move_to(cx - 2.6 * s, cy - 1.0 * s);
+                pb.line_to(cx, cy + 1.8 * s);
+                pb.line_to(cx + 2.6 * s, cy - 1.0 * s);
+                if let Some(p) = pb.finish() {
+                    c.stroke(&p, 1.4, [255, 255, 255, a], false);
+                }
+            }
+            // Claude: spark.
+            _ => {
+                if let Some(p) = spark_icon(cx, cy, 1.6 * s, 5.0 * s) {
+                    c.stroke(&p, 1.5, [ACCENT[0], ACCENT[1], ACCENT[2], a], false);
+                }
+            }
+        }
+    }
 }

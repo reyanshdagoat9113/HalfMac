@@ -101,18 +101,18 @@ pub fn draw(c: &mut Ctx, u: &Usage, hover: Option<Hit>) {
         ("No active 5h block".to_string(), format!("week {}", fmt_tokens(u.week_tokens)))
     };
     if c.fits(28.0) {
-        c.text(&title, 60.0, 24.0, 13.0, [255, 255, 255], 1.0, 166.0);
+        c.text(&title, 60.0, 24.0, 13.0, [255, 255, 255], 1.0, 148.0);
     }
     if c.fits(42.0) {
-        c.text(&sub, 60.0, 38.0, 11.0, [160, 160, 165], 1.0, 166.0);
+        c.text(&sub, 60.0, 38.0, 11.0, [160, 160, 165], 1.0, 148.0);
     }
 
     // Bar: current block vs your biggest block.
     if c.fits(52.0) {
-        c.rrect(60.0, 46.0, 166.0, 4.0, 2.0, [255, 255, 255, 30]);
+        c.rrect(60.0, 46.0, 148.0, 4.0, 2.0, [255, 255, 255, 30]);
         if u.found && u.max_block > 0 && u.block_left.is_some() {
             let f = (u.block_tokens as f32 / u.max_block as f32).clamp(0.02, 1.0);
-            c.rrect(60.0, 46.0, 166.0 * f, 4.0, 2.0, [ACCENT[0], ACCENT[1], ACCENT[2], 255]);
+            c.rrect(60.0, 46.0, 148.0 * f, 4.0, 2.0, [ACCENT[0], ACCENT[1], ACCENT[2], 255]);
         }
     }
 }
