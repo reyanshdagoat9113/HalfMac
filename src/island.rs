@@ -26,12 +26,12 @@ use crate::draw::rounded_rect;
 use crate::spring::Spring;
 
 // Sizes in device-independent pixels (multiplied by the DPI scale at runtime).
-const CANVAS_W: f32 = 460.0;
-const CANVAS_H: f32 = 140.0;
-const TOP_MARGIN: f32 = 8.0;
-const COLLAPSED: (f32, f32) = (150.0, 34.0);
-const EXPANDED: (f32, f32) = (380.0, 96.0);
-const EXPANDED_RADIUS: f32 = 30.0;
+const CANVAS_W: f32 = 300.0;
+const CANVAS_H: f32 = 90.0;
+const TOP_MARGIN: f32 = 6.0;
+const COLLAPSED: (f32, f32) = (96.0, 24.0);
+const EXPANDED: (f32, f32) = (240.0, 64.0);
+const EXPANDED_RADIUS: f32 = 20.0;
 
 const TIMER_ID: usize = 1;
 const FRAME_MS: u32 = 16;
