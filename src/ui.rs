@@ -263,3 +263,19 @@ pub fn draw_nav(c: &mut Ctx, page: usize, hover: Option<Hit>) {
         }
     }
 }
+
+/// DPI scale (1.0 = 96 dpi) of the primary monitor *right now*. `GetDpiForSystem` is frozen at
+/// launch, so it goes stale when a monitor is plugged in or out.
+pub fn dpi_scale() -> f32 {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let (mut x, mut y) = (0u32, 0u32);
+        if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut x, &mut y).is_ok() && x > 0 {
+            return x as f32 / 96.0;
+        }
+        windows::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96.0
+    }
+}

@@ -35,7 +35,6 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::{IImageList, WM_MOUSELEAVE};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{
     IShellItem, IShellItemImageFactory, IShellLinkW, SHAppBarMessage, SHCreateItemFromParsingName, SHEmptyRecycleBinW,
@@ -67,6 +66,7 @@ const DH: f32 = ICON + 2.0 * PADY;
 const TIMER_REFRESH: usize = 1;
 const TIMER_ANIM: usize = 2;
 const TIMER_HIDE: usize = 3;
+const TIMER_DISPLAY: usize = 4;
 const BIN_PATH: &str = "shell:RecycleBinFolder";
 const MAX_ICON_PX: u32 = 128;
 
@@ -147,7 +147,7 @@ pub fn init() -> Result<()> {
         RegisterClassW(&wc);
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
 
-        let scale = GetDpiForSystem() as f32 / 96.0;
+        let scale = crate::ui::dpi_scale();
         let win_w_dp = natural_w(7, true) + 2.0 * SIDE;
         let (ww, wh) = ((win_w_dp * scale).round() as i32, ((HEAD + DH + BOTTOM) * scale).round() as i32);
         let hwnd = CreateWindowExW(
@@ -505,6 +505,7 @@ impl Dock {
 
     /// Resize and re-center the window for the current number of icons, then redraw.
     fn relayout(&mut self) {
+        self.scale = crate::ui::dpi_scale();
         let s = self.scale;
         self.win_w_dp = natural_w(self.items.len(), self.sep_idx().is_some()) + 2.0 * SIDE;
         unsafe {
@@ -1352,6 +1353,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         }
                     }
                 });
+            } else if wp.0 == TIMER_DISPLAY {
+                let _ = KillTimer(hwnd, TIMER_DISPLAY);
+                with(|d| d.relayout());
             } else if wp.0 == TIMER_HIDE {
                 with(|d| d.check_away());
             } else if wp.0 == TIMER_REFRESH {
@@ -1362,8 +1366,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
-        WM_DISPLAYCHANGE => {
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
             with(|d| d.relayout());
+            SetTimer(hwnd, TIMER_DISPLAY, 800, None); // the new scale can arrive a moment late
             LRESULT(0)
         }
         m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {

@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -81,7 +80,7 @@ pub fn init(bar: HWND) -> Result<()> {
         };
         RegisterClassW(&wc);
 
-        let scale = GetDpiForSystem() as f32 / 96.0;
+        let scale = crate::ui::dpi_scale();
         let (cw, ch) = (((BODY_W + 2.0 * M) * scale).round() as i32, ((BODY_H + 2.0 * M) * scale).round() as i32);
         // Activatable (no NOACTIVATE) so it can notice when you click away.
         let hwnd = CreateWindowExW(
@@ -163,8 +162,14 @@ pub fn on_controls() {
 impl Panel {
     /// Place, snapshot the background, draw. Returns the window to show.
     fn prepare(&mut self) -> HWND {
+        self.scale = crate::ui::dpi_scale();
         let s = self.scale;
         unsafe {
+            let (cw, ch) = (((BODY_W + 2.0 * M) * s).round() as i32, ((BODY_H + 2.0 * M) * s).round() as i32);
+            if (cw, ch) != (self.canvas.w, self.canvas.h) {
+                let _ = self.canvas.resize(cw, ch);
+                let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, cw, ch, SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOREDRAW);
+            }
             let sw = GetSystemMetrics(SM_CXSCREEN);
             let x = sw - ((8.0 + M + BODY_W) * s).round() as i32;
             let y = ((BAR_H + 4.0 - M) * s).round() as i32;

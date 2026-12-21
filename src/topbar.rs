@@ -27,7 +27,6 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, TrackMouseEvent, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT, VK_LWIN, VK_N,
 };
@@ -47,6 +46,7 @@ const WM_APPBAR: u32 = WM_APP + 3;
 const ABN_POSCHANGED: usize = 1;
 const ABN_FULLSCREENAPP: usize = 2;
 const TIMER_CLOCK: usize = 1;
+const TIMER_DISPLAY: usize = 2;
 const CLOCK_24H: bool = true;
 
 /// The bar itself is fully transparent. Text and icons get a soft dark shadow so they stay
@@ -123,7 +123,7 @@ pub fn init() -> Result<()> {
         };
         RegisterClassW(&wc);
 
-        let scale = GetDpiForSystem() as f32 / 96.0;
+        let scale = crate::ui::dpi_scale();
         let (sw, bh) = (screen_width(), (BAR_H * scale).round() as i32);
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -204,6 +204,7 @@ impl Bar {
     /// Ask Windows for the top strip, then move the bar into the area it granted.
     fn reserve(&mut self) {
         unsafe {
+            self.scale = crate::ui::dpi_scale();
             let (sw, bh) = (screen_width(), (BAR_H * self.scale).round() as i32);
             let _ = self.canvas.resize(sw, bh);
             let mut abd = appbar_data(self.hwnd);
@@ -704,6 +705,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if wp.0 == TIMER_CLOCK {
                 with(|b| b.refresh_all());
                 arm_clock(hwnd);
+            } else if wp.0 == TIMER_DISPLAY {
+                let _ = KillTimer(hwnd, TIMER_DISPLAY);
+                with(|b| b.reserve());
             }
             LRESULT(0)
         }
@@ -715,8 +719,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
             LRESULT(1)
         }
-        WM_DISPLAYCHANGE => {
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
             with(|b| b.reserve());
+            SetTimer(hwnd, TIMER_DISPLAY, 800, None); // the new scale can arrive a moment late
             LRESULT(0)
         }
         WM_APPBAR => {

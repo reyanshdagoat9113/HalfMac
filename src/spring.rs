@@ -26,6 +26,13 @@ impl Spring {
         (self.target - self.pos).abs() < 0.05 && self.vel.abs() < 0.05
     }
 
+    /// Re-express the spring in new units (DPI scale changed).
+    pub fn rescale(&mut self, k: f32) {
+        self.pos *= k;
+        self.vel *= k;
+        self.target *= k;
+    }
+
     pub fn snap(&mut self) {
         self.pos = self.target;
         self.vel = 0.0;

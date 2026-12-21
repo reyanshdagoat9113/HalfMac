@@ -24,7 +24,6 @@ use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, TrackMouseEvent, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE,
     TRACKMOUSEEVENT,
@@ -56,6 +55,7 @@ const OUTLINE_A: u8 = 180;
 const TIMER_ANIM: usize = 1;
 const TIMER_CLOCK: usize = 2;
 const TIMER_RES: usize = 3;
+const TIMER_DISPLAY: usize = 4;
 const FRAME_MS: u32 = 16;
 const CLOCK_MS: u32 = 500;
 const PAGES: usize = 4;
@@ -67,6 +67,7 @@ struct Island {
     scale: f32,
     canvas: (i32, i32),
     mem_dc: HDC,
+    dib: HBITMAP,
     bits: *mut c_void,
     /// Reused every frame so we don't allocate ~hundreds of KB 60 times a second.
     pm: Option<Pixmap>,
@@ -115,7 +116,7 @@ pub fn init() -> Result<()> {
         };
         RegisterClassW(&wc);
 
-        let scale = GetDpiForSystem() as f32 / 96.0;
+        let scale = crate::ui::dpi_scale();
         let cw = (CANVAS_W * scale).round() as i32;
         let ch = (CANVAS_H * scale).round() as i32;
         let x = (GetSystemMetrics(SM_CXSCREEN) - cw) / 2;
@@ -162,6 +163,7 @@ pub fn init() -> Result<()> {
                 scale,
                 canvas: (cw, ch),
                 mem_dc,
+                dib,
                 bits,
                 pm: None,
                 w: Spring::new(cw0),
@@ -225,6 +227,47 @@ pub fn set_visible(visible: bool) {
 // ---------------------------------------------------------------- the island itself
 
 impl Island {
+    /// The screen changed (monitor plugged/unplugged, resolution or scale change): re-fit.
+    fn on_display(&mut self) {
+        let scale = crate::ui::dpi_scale();
+        let (cw, ch) = ((CANVAS_W * scale).round() as i32, (CANVAS_H * scale).round() as i32);
+        unsafe {
+            if (cw, ch) != self.canvas {
+                let bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: cw,
+                        biHeight: -ch,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut bits: *mut c_void = null_mut();
+                if let Ok(dib) = CreateDIBSection(self.mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                    SelectObject(self.mem_dc, dib);
+                    let _ = DeleteObject(self.dib);
+                    self.dib = dib;
+                    self.bits = bits;
+                    self.canvas = (cw, ch);
+                    self.pm = None;
+                }
+            }
+            if scale != self.scale {
+                let k = scale / self.scale;
+                self.w.rescale(k);
+                self.h.rescale(k);
+                self.scale = scale;
+            }
+            let x = (GetSystemMetrics(SM_CXSCREEN) - self.canvas.0) / 2;
+            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, x, 0, self.canvas.0, self.canvas.1, SWP_NOACTIVATE);
+        }
+        self.backdrop = None;
+        self.render();
+    }
+
     fn progress(&self) -> f32 {
         ((self.w.pos - COLLAPSED.0 * self.scale) / ((EXPANDED.0 - COLLAPSED.0) * self.scale)).clamp(0.0, 1.0)
     }
@@ -589,6 +632,12 @@ fn xy(lp: LPARAM) -> (i32, i32) {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            with(|is| is.on_display());
+            // Windows can report the new scale a moment late: check once more shortly after.
+            SetTimer(hwnd, TIMER_DISPLAY, 800, None);
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             let (mx, my) = xy(lp);
             with(|is| {
@@ -672,6 +721,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     with(|is| {
                         is.tick();
                     });
+                }
+                TIMER_DISPLAY => {
+                    let _ = KillTimer(hwnd, TIMER_DISPLAY);
+                    with(|is| is.on_display());
                 }
                 TIMER_CLOCK => {
                     with(|is| is.clock_tick());
