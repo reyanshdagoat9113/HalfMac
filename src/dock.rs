@@ -92,6 +92,7 @@ struct Dock {
     rects: Vec<[f32; 4]>,
     tracking: bool,
     hooks: Vec<HWINEVENTHOOK>,
+    tb_hook: Option<HWINEVENTHOOK>,
     taskbar_state: usize,
     hidden: Vec<isize>,
     win_w_dp: f32,
@@ -171,6 +172,7 @@ pub fn init() -> Result<()> {
                 rects: Vec::new(),
                 tracking: false,
                 hooks,
+                tb_hook: None,
                 taskbar_state: 0,
                 hidden: Vec::new(),
                 win_w_dp,
@@ -197,6 +199,9 @@ pub fn shutdown() {
     with(|d| unsafe {
         let mut abd = appbar_data(d.hwnd);
         SHAppBarMessage(ABM_REMOVE, &mut abd);
+        if let Some(h) = d.tb_hook.take() {
+            let _ = UnhookWinEvent(h);
+        }
         for h in d.hooks.drain(..) {
             let _ = UnhookWinEvent(h);
         }
@@ -230,6 +235,37 @@ fn taskbar_windows() -> Vec<isize> {
     v
 }
 
+fn state_file() -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").ok()?).join("my-windows");
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir.join("taskbar-state.txt"))
+}
+
+fn is_taskbar(h: HWND) -> bool {
+    let mut class = [0u16; 40];
+    let n = unsafe { GetClassNameW(h, &mut class) } as usize;
+    matches!(String::from_utf16_lossy(&class[..n]).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
+/// Fires for show / move events from Explorer's taskbar thread: whenever the taskbar tries to
+/// slide in or show itself (mouse at the bottom edge), put it straight back.
+unsafe extern "system" fn on_taskbar_event(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    _id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if hwnd.0.is_null() || id_object != 0 {
+        return;
+    }
+    if is_taskbar(hwnd) && IsWindowVisible(hwnd).as_bool() {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+}
+
 impl Dock {
     /// Auto-hide the taskbar (frees its screen space) and hide its window.
     fn hide_taskbar(&mut self) {
@@ -238,13 +274,37 @@ impl Dock {
             if let Some(&main) = wins.first() {
                 let mut abd = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: HWND(main as *mut c_void), ..Default::default() };
                 if self.taskbar_state == 0 {
-                    self.taskbar_state = SHAppBarMessage(ABM_GETSTATE, &mut abd) | 0x8000_0000;
+                    // Remember how the taskbar was before we touched it. If an earlier run didn't
+                    // get to put it back (crash, killed), that saved value is the real original.
+                    let saved = state_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().parse::<usize>().ok());
+                    let orig = saved.unwrap_or_else(|| {
+                        let now = SHAppBarMessage(ABM_GETSTATE, &mut abd) & 0xFF;
+                        if let Some(f) = state_file() {
+                            let _ = std::fs::write(f, now.to_string());
+                        }
+                        now
+                    });
+                    self.taskbar_state = orig | 0x8000_0000;
                 }
                 abd.lParam = LPARAM(((self.taskbar_state & 0xFF) | 1) as isize); // ABS_AUTOHIDE
                 SHAppBarMessage(ABM_SETSTATE, &mut abd);
             }
             for &h in &wins {
                 let _ = ShowWindow(HWND(h as *mut c_void), SW_HIDE);
+            }
+            // Watch its thread so it can never slide or pop back in.
+            if let Some(h) = self.tb_hook.take() {
+                let _ = UnhookWinEvent(h);
+            }
+            if let Some(&main) = wins.first() {
+                let mut pid = 0u32;
+                let tid = GetWindowThreadProcessId(HWND(main as *mut c_void), Some(&mut pid));
+                if pid != 0 && tid != 0 {
+                    let h = SetWinEventHook(0x8002, 0x800B, None, Some(on_taskbar_event), pid, tid, WINEVENT_OUTOFCONTEXT);
+                    if !h.is_invalid() {
+                        self.tb_hook = Some(h);
+                    }
+                }
             }
             self.hidden = wins;
         }
@@ -270,6 +330,9 @@ impl Dock {
             }
             for &h in &self.hidden {
                 let _ = ShowWindow(HWND(h as *mut c_void), SW_SHOWNA);
+            }
+            if let Some(f) = state_file() {
+                let _ = std::fs::remove_file(f);
             }
         }
     }
@@ -554,15 +617,15 @@ impl Dock {
 fn glass_body(pm: &mut Pixmap, path: &tiny_skia::Path, backdrop: Option<&Pixmap>, x: f32, y: f32, w: f32, h: f32, s: f32) {
     let id = Transform::identity();
     // Blurred wallpaper + a light milky tint. Without the capture, fake the frost with a stronger tint.
-    let tint = if backdrop.is_some() { [255, 255, 255, 30] } else { [232, 238, 250, 66] };
+    let tint = if backdrop.is_some() { [255, 255, 255, 12] } else { [232, 238, 250, 40] };
     crate::glass::fill_glass(pm, path, (x, y, w, h), backdrop, tint, 0, false, s);
     // Sheen: brighter at the top, fading toward the bottom.
-    fill_vgrad(pm, path, y, y + h, [255, 255, 255, 34], [255, 255, 255, 3]);
+    fill_vgrad(pm, path, y, y + h, [255, 255, 255, 20], [255, 255, 255, 2]);
     // Bounce light inside the bottom edge.
     if let Some(sh) = LinearGradient::new(
         Point::from_xy(x, y + h),
         Point::from_xy(x, y + h * 0.6),
-        vec![GradientStop::new(0.0, Color::from_rgba8(235, 242, 255, 30)), GradientStop::new(1.0, Color::from_rgba8(235, 242, 255, 0))],
+        vec![GradientStop::new(0.0, Color::from_rgba8(235, 242, 255, 18)), GradientStop::new(1.0, Color::from_rgba8(235, 242, 255, 0))],
         SpreadMode::Pad,
         id,
     ) {

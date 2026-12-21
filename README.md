@@ -46,6 +46,9 @@ Nothing but app icons: no tray, clock, weather, language or Wi-Fi.
   If the screen can't be captured for the blur, it falls back to a frosted tint.
 - Click: opens the app, or brings its window forward (restores it if minimized).
 - Light: no polling. Window open/close events (debounced) refresh the list; it only redraws on mouse movement.
+- The taskbar can't pop back: it's auto-hidden, hidden, and a small watcher on Explorer's taskbar thread hides it
+  again the moment it tries to slide in or show. How it was set before is saved in
+  `%LOCALAPPDATA%\my-windows\taskbar-state.txt`, so even after a crash the next clean quit restores it.
 - Quitting (right-click the island) gives the Windows taskbar back. If the app ever crashes and the taskbar stays
   hidden, run `taskkill /f /im explorer.exe` then `explorer` (or sign out and in).
 - Not yet: pinning/unpinning from the dock, reordering, right-click menus, Store (UWP) apps as separate icons.
