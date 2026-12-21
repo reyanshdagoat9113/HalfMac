@@ -54,8 +54,8 @@ const BODY_R: f32 = 24.0;
 const HEAD: f32 = 64.0; // room above the dock for magnified icons and the name label
 const BOTTOM: f32 = 10.0; // gap under the dock
 const SIDE: f32 = 80.0; // extra width each side for magnification
-const MAG: f32 = 0.6; // extra size at the mouse (0.6 = 60% bigger)
-const REACH: f32 = 130.0; // how far the magnification spreads
+const MAG: f32 = 0.3; // extra size at the mouse (0.3 = 30% bigger)
+const REACH: f32 = 110.0; // how far the magnification spreads
 const DH: f32 = ICON + 2.0 * PADY;
 
 const WM_APPBAR: u32 = WM_APP + 5;
@@ -535,46 +535,20 @@ fn fill_vgrad(pm: &mut Pixmap, path: &tiny_skia::Path, y0: f32, y1: f32, a: [u8;
     }
 }
 
-/// One Mac-style app icon: a rounded-square tile with a soft shadow and gloss, the app's
-/// own icon on top.
+/// Just the app's own icon: no tile, shadow or outline around it.
 fn draw_tile(c: &mut Ctx, x: f32, y: f32, size: f32, icon: Option<&Pixmap>) {
     let s = c.s;
-    let r = size * 0.225;
-    c.rrect(x + size * 0.03, y + size * 0.07, size * 0.94, size * 0.96, r, [0, 0, 0, 55]);
-    let (px, py, pw) = (x * s, y * s, size * s);
-    if let Some(path) = rounded_rect(px, py, pw, pw, r * s) {
-        fill_vgrad(c.pm, &path, py, py + pw, [255, 255, 255, 250], [214, 220, 232, 250]);
-        if let Some(ic) = icon {
-            let inner = pw * 0.76;
-            let k = inner / ic.width() as f32;
-            let (ix, iy) = (px + (pw - inner) / 2.0, py + (pw - inner) / 2.0);
-            c.pm.draw_pixmap(
-                0,
-                0,
-                ic.as_ref(),
-                &PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() },
-                Transform::from_scale(k, k).post_translate(ix, iy),
-                None,
-            );
-        }
-        // Gloss on the upper half and a hairline edge.
-        if let Some(sh) = LinearGradient::new(
-            Point::from_xy(0.0, py),
-            Point::from_xy(0.0, py + pw * 0.55),
-            vec![GradientStop::new(0.0, Color::from_rgba8(255, 255, 255, 70)), GradientStop::new(1.0, Color::from_rgba8(255, 255, 255, 0))],
-            SpreadMode::Pad,
-            Transform::identity(),
-        ) {
-            let mut p = Paint::default();
-            p.anti_alias = true;
-            p.shader = sh;
-            c.pm.fill_path(&path, &p, FillRule::Winding, Transform::identity(), None);
-        }
-        let mut sp = Paint::default();
-        sp.set_color_rgba8(255, 255, 255, 120);
-        sp.anti_alias = true;
-        let stroke = tiny_skia::Stroke { width: s.max(1.0), ..Default::default() };
-        c.pm.stroke_path(&path, &sp, &stroke, Transform::identity(), None);
+    if let Some(ic) = icon {
+        let (px, py, pw) = (x * s, y * s, size * s);
+        let k = pw / ic.width() as f32;
+        c.pm.draw_pixmap(
+            0,
+            0,
+            ic.as_ref(),
+            &PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() },
+            Transform::from_scale(k, k).post_translate(px, py),
+            None,
+        );
     }
 }
 

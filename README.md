@@ -37,7 +37,7 @@ to auto-hide so it gives its space back), and the dock reserves a strip instead,
 Nothing but app icons: no tray, clock, weather, language or Wi-Fi.
 
 - Icons: the apps pinned to your old taskbar, then anything else that's running. A dot under an icon = open.
-- Icons sit on rounded-square tiles (Mac style), grow near the mouse, and show their name on hover.
+- Just the app icons, with nothing around them. They grow a little near the mouse and show their name on hover.
 - Click: opens the app, or brings its window forward (restores it if minimized).
 - Look: almost clear liquid glass with a bright outline, a sheen along the top and a soft bounce light at the bottom.
 - Light: no polling. Window open/close events (debounced) refresh the list; it only redraws on mouse movement.
