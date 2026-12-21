@@ -2,7 +2,9 @@
 //! Uses Segoe UI from the Windows fonts folder (read at runtime, not bundled).
 //! Limitation: only what Segoe UI covers. Hindi/CJK titles need a fallback font later.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use fontdue::{Font, FontSettings, Metrics};
 use tiny_skia::Pixmap;
@@ -104,4 +106,19 @@ impl TextRenderer {
             pen += m.advance_width;
         }
     }
+}
+
+thread_local! {
+    static SHARED: RefCell<Option<Rc<RefCell<TextRenderer>>>> = const { RefCell::new(None) };
+}
+
+/// One font (about 1 MB) shared by every window instead of one copy each.
+pub fn shared() -> Option<Rc<RefCell<TextRenderer>>> {
+    SHARED.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.is_none() {
+            *s = TextRenderer::load().map(|t| Rc::new(RefCell::new(t)));
+        }
+        s.clone()
+    })
 }

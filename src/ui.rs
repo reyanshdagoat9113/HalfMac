@@ -16,6 +16,8 @@ use crate::text::TextRenderer;
 /// Expanded pill size in dp. Every page is laid out inside this.
 pub const PILL_W: f32 = 300.0;
 pub const PILL_H: f32 = 88.0;
+/// Top bar height in dp. The island is centered in it (see `island::TOP_MARGIN`).
+pub const BAR_H: f32 = 32.0;
 
 pub const ACCENT: [u8; 3] = [217, 119, 87];
 

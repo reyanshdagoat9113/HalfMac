@@ -12,6 +12,21 @@ Needs Rust with the MSVC toolchain.
 cargo run --release
 ```
 
+## Top bar
+
+A slim bar across the top of your main screen, with the island floating in its exact middle like a notch.
+
+- Left: a logo button (opens Start) and the name of the app in front.
+- Right: Wi-Fi (signal bars), battery (turns green charging, red when low) and the date/time. Click them to open
+  the Windows network panel, battery settings, or notification center.
+- It reserves its own strip, so maximized windows stop below it. It hides (together with the island) while a
+  fullscreen app is in front, and gives the space back when you quit.
+- Light: no polling loop. One timer ticks on the minute, a focus event updates the app name, and it only redraws
+  when something changed. The font is shared with the island, so it costs no extra memory.
+- Set `CLOCK_24H` and `BG` at the top of `src/topbar.rs` for 12-hour time or another bar color.
+
+## Island
+
 Hover the island to expand it. Right-click it to quit.
 
 Four pages. Switch with the mouse wheel, or click the tab icons on the right edge (each is a full-height 32x19 dp button).
@@ -42,6 +57,8 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 | File | What it does |
 |---|---|
 | `src/main.rs` | Entry point, DPI setup |
+| `src/topbar.rs` | Top bar: app name, Wi-Fi, battery, clock |
+| `src/canvas.rs` | Pixel buffer for layered windows |
 | `src/island.rs` | Dynamic island window (layered, topmost, per-pixel alpha) |
 | `src/media.rs` | Now-playing info from Windows media controls (background thread) |
 | `src/text.rs` | Text drawing (fontdue + Segoe UI) |
@@ -58,7 +75,7 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 2. [x] Island content: text + now-playing (Windows media session API)
    - [x] album art, play/pause/skip buttons
    - [x] timers, file tray, Claude button + Claude Code usage
-3. [ ] Top bar: AppBar window that reserves screen space, clock/battery/wifi
+3. [x] Top bar: reserves screen space, app name, Wi-Fi, battery, clock
 4. [ ] Dock: pinned apps, icons, hover zoom
 5. [ ] Dock: running-app tracking, hide the Windows taskbar
 6. [ ] Polish: blur/glass, auto-hide, fullscreen detection, multi-monitor

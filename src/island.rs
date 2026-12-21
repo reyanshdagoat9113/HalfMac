@@ -37,15 +37,17 @@ use crate::draw::rounded_rect;
 use crate::media::{self, Cmd, MediaInfo, WM_MEDIA};
 use crate::spring::Spring;
 use crate::text::TextRenderer;
+use std::rc::Rc;
 use crate::timer::{self, Timer};
 use crate::tray::{self, Tray};
-use crate::ui::{draw_nav, nav_hit, pause_icon, play_icon, skip_icon, Ctx, Hit, ACCENT, PILL_H, PILL_W};
+use crate::ui::{draw_nav, nav_hit, pause_icon, play_icon, skip_icon, Ctx, Hit, ACCENT, BAR_H, PILL_H, PILL_W};
 
 // Sizes in device-independent pixels (multiplied by the DPI scale at runtime).
 const CANVAS_W: f32 = PILL_W + 40.0;
 const CANVAS_H: f32 = PILL_H + 36.0;
-const TOP_MARGIN: f32 = 6.0;
 const COLLAPSED: (f32, f32) = (72.0, 20.0);
+/// Puts the resting pill in the vertical middle of the top bar.
+const TOP_MARGIN: f32 = (BAR_H - COLLAPSED.1) / 2.0;
 const EXPANDED: (f32, f32) = (PILL_W, PILL_H);
 const EXPANDED_RADIUS: f32 = 22.0;
 /// Thin white outline around the pill (dp, alpha 0-255).
@@ -86,7 +88,7 @@ struct Island {
     drag_in: bool,
     dragging_out: bool,
     press: Option<(usize, i32, i32)>,
-    text: Option<TextRenderer>,
+    text: Option<Rc<RefCell<TextRenderer>>>,
     logo: Option<Pixmap>,
 }
 
@@ -98,7 +100,8 @@ fn with<R>(f: impl FnOnce(&mut Island) -> R) -> Option<R> {
     ISLAND.with(|i| i.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
 }
 
-pub fn run() -> Result<()> {
+/// Create the island window and start its helper threads. The message loop lives in main.
+pub fn init() -> Result<()> {
     unsafe {
         let hinst = GetModuleHandleW(None)?;
         let class = w!("MyWindowsIsland");
@@ -177,7 +180,7 @@ pub fn run() -> Result<()> {
                 drag_in: false,
                 dragging_out: false,
                 press: None,
-                text: TextRenderer::load(),
+                text: crate::text::shared(),
                 logo: crate::ui::load_logo(),
             });
             i.borrow_mut().as_mut().unwrap().render();
@@ -195,13 +198,22 @@ pub fn run() -> Result<()> {
         media::start(hwnd.0 as isize);
         claude::start(hwnd.0 as isize);
 
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
     }
     Ok(())
+}
+
+/// Put the island back above the top bar (both are topmost windows).
+pub fn raise() {
+    with(|is| unsafe {
+        let _ = SetWindowPos(is.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    });
+}
+
+/// Hide while a fullscreen app (video, game) is in front.
+pub fn set_visible(visible: bool) {
+    with(|is| unsafe {
+        let _ = ShowWindow(is.hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+    });
 }
 
 // ---------------------------------------------------------------- drag & drop hooks
@@ -425,7 +437,8 @@ impl Island {
             hover: self.hover,
             drag_in: self.drag_in,
         };
-        let mut ctx = Ctx { pm: &mut pm, text: self.text.as_mut(), logo: self.logo.as_ref(), x, y, w, h, s, fade: progress * progress };
+        let mut text_guard = self.text.as_ref().map(|t| t.borrow_mut());
+        let mut ctx = Ctx { pm: &mut pm, text: text_guard.as_deref_mut(), logo: self.logo.as_ref(), x, y, w, h, s, fade: progress * progress };
         draw_content(&mut ctx, &view);
 
         // tiny-skia gives premultiplied RGBA; Windows wants premultiplied BGRA.
