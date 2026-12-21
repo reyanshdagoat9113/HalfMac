@@ -6,13 +6,28 @@
 //! while the pill is still too short to contain it.
 
 use tiny_skia::{
-    FillRule, LineCap, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, StrokeDash, Transform,
+    FillRule, FilterQuality, IntSize, LineCap, Paint, Path, PathBuilder, Pattern, Pixmap, Rect, SpreadMode, Stroke,
+    StrokeDash, Transform,
 };
 
 use crate::draw::rounded_rect;
 use crate::text::TextRenderer;
 
 pub const ACCENT: [u8; 3] = [217, 119, 87];
+
+/// The Claude starburst (128x128 PNG embedded in the exe), decoded once at startup (~64 KB).
+pub fn load_logo() -> Option<Pixmap> {
+    let img = image::load_from_memory(include_bytes!("../assets/claude.png")).ok()?.to_rgba8();
+    let (w, h) = (img.width(), img.height());
+    let mut data = img.into_raw();
+    for px in data.chunks_exact_mut(4) {
+        let a = px[3] as u32;
+        for c in &mut px[..3] {
+            *c = (*c as u32 * a / 255) as u8;
+        }
+    }
+    Pixmap::from_vec(data, IntSize::from_wh(w, h)?)
+}
 
 /// Something the mouse can be over.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -35,6 +50,7 @@ pub enum Hit {
 pub struct Ctx<'a> {
     pub pm: &'a mut Pixmap,
     pub text: Option<&'a mut TextRenderer>,
+    pub logo: Option<&'a Pixmap>,
     /// Pill left/top in canvas pixels, current size, DPI scale and fade (0..1).
     pub x: f32,
     pub y: f32,
@@ -89,6 +105,25 @@ impl Ctx<'_> {
         if let Some(tr) = self.text.as_deref_mut() {
             tr.draw(self.pm, t, x, y, size * s, rgb, alpha * fade, max_w * s);
         }
+    }
+
+    /// The Claude starburst, `size` dp square with its top-left at (lx, ly). `alpha` 0..1.
+    pub fn logo(&mut self, lx: f32, ly: f32, size: f32, alpha: f32) {
+        let Some(img) = self.logo else { return };
+        let (x, y) = self.pt(lx, ly);
+        let side = size * self.s;
+        let k = side / img.width() as f32;
+        let Some(rect) = Rect::from_xywh(x, y, side, side) else { return };
+        let mut p = Paint::default();
+        p.anti_alias = true;
+        p.shader = Pattern::new(
+            img.as_ref(),
+            SpreadMode::Pad,
+            FilterQuality::Bicubic,
+            alpha * self.fade,
+            Transform::from_translate(x, y).pre_scale(k, k),
+        );
+        self.pm.fill_rect(rect, &p, Transform::identity(), None);
     }
 
     pub fn text_width(&mut self, t: &str, size: f32) -> f32 {
@@ -146,17 +181,6 @@ pub fn arc_path(cx: f32, cy: f32, r: f32, start: f32, sweep: f32) -> Option<Path
         } else {
             pb.line_to(px, py);
         }
-    }
-    pb.finish()
-}
-
-/// Simple eight-ray spark, drawn as strokes (used for the Claude button).
-pub fn spark_icon(cx: f32, cy: f32, r_in: f32, r_out: f32) -> Option<Path> {
-    let mut pb = PathBuilder::new();
-    for i in 0..8 {
-        let a = i as f32 * std::f32::consts::TAU / 8.0;
-        pb.move_to(cx + r_in * a.cos(), cy + r_in * a.sin());
-        pb.line_to(cx + r_out * a.cos(), cy + r_out * a.sin());
     }
     pb.finish()
 }
@@ -228,12 +252,8 @@ pub fn draw_nav(c: &mut Ctx, page: usize, hover: Option<Hit>) {
                     c.stroke(&p, 1.4, [255, 255, 255, a], false);
                 }
             }
-            // Claude: spark.
-            _ => {
-                if let Some(p) = spark_icon(cx, cy, 1.6 * s, 5.0 * s) {
-                    c.stroke(&p, 1.5, [ACCENT[0], ACCENT[1], ACCENT[2], a], false);
-                }
-            }
+            // Claude: the real starburst.
+            _ => c.logo(NAV_X + 13.0 - 7.0, top + step / 2.0 - 7.0, 14.0, if active { 1.0 } else if hover == Some(Hit::Tab(i)) { 0.85 } else { 0.55 }),
         }
     }
 }

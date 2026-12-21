@@ -84,6 +84,7 @@ struct Island {
     dragging_out: bool,
     press: Option<(usize, i32, i32)>,
     text: Option<TextRenderer>,
+    logo: Option<Pixmap>,
 }
 
 thread_local! {
@@ -174,6 +175,7 @@ pub fn run() -> Result<()> {
                 dragging_out: false,
                 press: None,
                 text: TextRenderer::load(),
+                logo: crate::ui::load_logo(),
             });
             i.borrow_mut().as_mut().unwrap().render();
         });
@@ -411,7 +413,7 @@ impl Island {
             hover: self.hover,
             drag_in: self.drag_in,
         };
-        let mut ctx = Ctx { pm: &mut pm, text: self.text.as_mut(), x, y, w, h, s, fade: progress * progress };
+        let mut ctx = Ctx { pm: &mut pm, text: self.text.as_mut(), logo: self.logo.as_ref(), x, y, w, h, s, fade: progress * progress };
         draw_content(&mut ctx, &view);
 
         // tiny-skia gives premultiplied RGBA; Windows wants premultiplied BGRA.

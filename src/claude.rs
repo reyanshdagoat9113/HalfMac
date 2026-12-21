@@ -23,7 +23,7 @@ use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THR
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOWNORMAL, WM_APP};
 
-use crate::ui::{spark_icon, Ctx, Hit, ACCENT};
+use crate::ui::{Ctx, Hit, ACCENT};
 
 pub const WM_USAGE: u32 = WM_APP + 2;
 
@@ -124,10 +124,7 @@ pub fn draw(c: &mut Ctx, u: &LimitState, hover: Option<Hit>) {
     if c.fits(52.0) {
         let lift = if hover == Some(Hit::Claude) { 30 } else { 0 };
         c.rrect(BTN.0, BTN.1, BTN.2, BTN.2, 10.0, [58 + lift, 40 + lift / 2, 34 + lift / 2, 255]);
-        let (cx, cy) = c.pt(BTN.0 + BTN.2 / 2.0, BTN.1 + BTN.2 / 2.0);
-        if let Some(p) = spark_icon(cx, cy, 3.5 * c.s, 11.0 * c.s) {
-            c.stroke(&p, 2.4, [ACCENT[0], ACCENT[1], ACCENT[2], 255], false);
-        }
+        c.logo(BTN.0 + 7.0, BTN.1 + 7.0, 26.0, 1.0);
     }
 
     let message = |c: &mut Ctx, title: &str, sub: &str| {
@@ -141,8 +138,8 @@ pub fn draw(c: &mut Ctx, u: &LimitState, hover: Option<Hit>) {
 
     match u {
         LimitState::Loading => message(c, "Checking limits…", ""),
-        LimitState::NoLogin => message(c, "Not signed in", "Run Claude Code once to sign in"),
-        LimitState::Expired => message(c, "Login expired", "Use Claude Code once to renew"),
+        LimitState::NoLogin => message(c, "Not signed in", "Run claude in a terminal"),
+        LimitState::Expired => message(c, "Login expired", "Open Claude Code to renew"),
         LimitState::Error(e) => message(c, "Couldn't read limits", e),
         LimitState::Ok { five_hour, week } => {
             row(c, "5h", *five_hour, 22.0);

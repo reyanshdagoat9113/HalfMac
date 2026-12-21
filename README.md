@@ -62,3 +62,8 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 4. [ ] Dock: pinned apps, icons, hover zoom
 5. [ ] Dock: running-app tracking, hide the Windows taskbar
 6. [ ] Polish: blur/glass, auto-hide, fullscreen detection, multi-monitor
+
+## Notes
+
+- The Claude starburst in `assets/claude.png` is Anthropic's logo (from the Simple Icons set), used here only to mark the Claude launcher in a personal tool.
+- To see usage limits you must be signed in to Claude Code (a terminal login, separate from the Claude chat app): install it with `irm https://claude.ai/install.ps1 | iex` in PowerShell, run `claude`, and sign in with your Claude account in the browser window it opens.
