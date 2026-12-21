@@ -65,6 +65,8 @@ const HOTKEY_ID: i32 = 1;
 struct Island {
     hwnd: HWND,
     scale: f32,
+    /// The display the island is on right now (it follows the mouse / focus between displays).
+    rect: RECT,
     canvas: (i32, i32),
     mem_dc: HDC,
     dib: HBITMAP,
@@ -161,6 +163,7 @@ pub fn init() -> Result<()> {
             *i.borrow_mut() = Some(Island {
                 hwnd,
                 scale,
+                rect: RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) },
                 canvas: (cw, ch),
                 mem_dc,
                 dib,
@@ -211,6 +214,26 @@ pub fn hwnd() -> Option<HWND> {
 }
 
 /// Put the island back above the top bar (both are topmost windows).
+/// Move the island to another display (only while it is resting, so it never jumps away
+/// from under the mouse). Cheap when it is already there.
+pub fn follow(rect: RECT, scale: f32) {
+    with(|is| {
+        let same = (is.rect.left, is.rect.top, is.rect.right, is.rect.bottom) == (rect.left, rect.top, rect.right, rect.bottom);
+        let resting = is.h.target <= COLLAPSED.1 * is.scale + 1.0;
+        if !same && resting {
+            is.place(rect, scale);
+        }
+    });
+}
+
+/// A fullscreen app started / ended on the display `rect`: hide the island if it is there.
+pub fn on_fullscreen(rect: RECT, on: bool) {
+    let here = with(|is| (is.rect.left, is.rect.top, is.rect.right, is.rect.bottom) == (rect.left, rect.top, rect.right, rect.bottom));
+    if here == Some(true) {
+        set_visible(!on);
+    }
+}
+
 pub fn raise() {
     with(|is| unsafe {
         let _ = SetWindowPos(is.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -227,9 +250,18 @@ pub fn set_visible(visible: bool) {
 // ---------------------------------------------------------------- the island itself
 
 impl Island {
-    /// The screen changed (monitor plugged/unplugged, resolution or scale change): re-fit.
+    /// The screens changed (plugged/unplugged, resolution or scale): stay on the same display
+    /// if it still exists, otherwise go to the primary one.
     fn on_display(&mut self) {
-        let scale = crate::ui::dpi_scale();
+        let mons = crate::ui::monitors();
+        let Some(first) = mons.first() else { return };
+        let same = |m: &&crate::ui::Mon| (m.rect.left, m.rect.top, m.rect.right, m.rect.bottom) == (self.rect.left, self.rect.top, self.rect.right, self.rect.bottom);
+        let m = *mons.iter().find(same).unwrap_or(first);
+        self.place(m.rect, m.scale);
+    }
+
+    /// Put the island at the top-center of the display `rect` (with that display's scale).
+    fn place(&mut self, rect: RECT, scale: f32) {
         let (cw, ch) = ((CANVAS_W * scale).round() as i32, (CANVAS_H * scale).round() as i32);
         unsafe {
             if (cw, ch) != self.canvas {
@@ -261,8 +293,9 @@ impl Island {
                 self.h.rescale(k);
                 self.scale = scale;
             }
-            let x = (GetSystemMetrics(SM_CXSCREEN) - self.canvas.0) / 2;
-            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, x, 0, self.canvas.0, self.canvas.1, SWP_NOACTIVATE);
+            self.rect = rect;
+            let x = rect.left + ((rect.right - rect.left) - self.canvas.0) / 2;
+            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, x, rect.top, self.canvas.0, self.canvas.1, SWP_NOACTIVATE);
         }
         self.backdrop = None;
         self.render();

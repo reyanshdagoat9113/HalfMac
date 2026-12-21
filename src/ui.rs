@@ -315,3 +315,10 @@ pub fn dpi_scale() -> f32 {
     use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
     unsafe { scale_of(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)) }
 }
+
+/// The display a window is mostly on.
+pub fn monitor_of_window(hwnd: windows::Win32::Foundation::HWND) -> Option<Mon> {
+    use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+    let h = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }.0 as isize;
+    monitors().into_iter().find(|m| m.h == h)
+}

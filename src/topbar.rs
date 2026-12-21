@@ -659,6 +659,11 @@ unsafe extern "system" fn on_foreground(
     if pid == GetCurrentProcessId() {
         return;
     }
+    // ...and onto the display where you just started working.
+    if let Some(m) = crate::ui::monitor_of_window(hwnd) {
+        crate::island::follow(m.rect, m.scale);
+        crate::island::raise();
+    }
     let name = app_name(hwnd);
     with_all(|b| {
         if b.app != name {
@@ -711,6 +716,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         WM_MOUSEMOVE => {
             let (mx, my) = xy(lp);
+            // The island follows the mouse onto this display.
+            if let Some((rect, scale)) = with_hwnd(hwnd, |b| (b.rect, b.scale)) {
+                crate::island::follow(rect, scale);
+            }
             with_hwnd(hwnd, |b| {
                 if !b.tracking {
                     let mut tme = TRACKMOUSEEVENT {
@@ -823,9 +832,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     // A fullscreen app on this display: this display's dock steps aside too
                     // (and the island, if it is the primary display).
                     if let Some((core, rect)) = with_hwnd(hwnd, |b| (b.core, b.rect)) {
-                        if core {
-                            crate::island::set_visible(!fullscreen);
-                        }
+                        let _ = core;
+                        crate::island::on_fullscreen(rect, fullscreen);
                         crate::dock::set_suspended_on(rect, fullscreen);
                     }
                     if !fullscreen {

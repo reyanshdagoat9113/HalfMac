@@ -47,7 +47,7 @@ they stay readable on bright wallpapers), with the island floating in its exact 
   brightness sliders; Esc or a click outside closes it). Scroll on the volume or brightness icon to change it.
   Brightness only works on laptop screens (external monitors don't expose it) and the icon is hidden otherwise.
 
-**Multiple displays:** every connected display gets its own top bar and its own auto-hiding dock (each with that display's scale). The island stays on the primary display. Plug or unplug a screen and HalfMac re-fits on its own.
+**Multiple displays:** every connected display gets its own top bar and its own auto-hiding dock (each with that display's scale). The island follows you: it jumps to a display when the mouse touches that display's top bar or when you focus a window there. Plug or unplug a screen and HalfMac re-fits on its own.
 - The island uses the same acrylic glass: nearly solid while resting, more see-through when expanded.
 - It reserves its own strip, so maximized windows stop below it. It hides (together with the island) while a
   fullscreen app is in front, and gives the space back when you quit.
