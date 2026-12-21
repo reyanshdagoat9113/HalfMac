@@ -30,6 +30,21 @@ they stay readable on bright wallpapers), with the island floating in its exact 
   when something changed. The font is shared with the island, so it costs no extra memory.
 - Set `CLOCK_24H` at the top of `src/topbar.rs` for 12-hour time, or `SHADOW_ALPHA` to change the text shadow.
 
+## Dock
+
+A macOS-style dock at the bottom of the screen that **replaces the Windows taskbar**: the taskbar is hidden (and set
+to auto-hide so it gives its space back), and the dock reserves a strip instead, so maximized windows stop above it.
+Nothing but app icons: no tray, clock, weather, language or Wi-Fi.
+
+- Icons: the apps pinned to your old taskbar, then anything else that's running. A dot under an icon = open.
+- Icons sit on rounded-square tiles (Mac style), grow near the mouse, and show their name on hover.
+- Click: opens the app, or brings its window forward (restores it if minimized).
+- Look: almost clear liquid glass with a bright outline, a sheen along the top and a soft bounce light at the bottom.
+- Light: no polling. Window open/close events (debounced) refresh the list; it only redraws on mouse movement.
+- Quitting (right-click the island) gives the Windows taskbar back. If the app ever crashes and the taskbar stays
+  hidden, run `taskkill /f /im explorer.exe` then `explorer` (or sign out and in).
+- Not yet: pinning/unpinning from the dock, reordering, right-click menus, Store (UWP) apps as separate icons.
+
 ## Island
 
 Hover the island to expand it. Right-click it to quit.
@@ -66,6 +81,7 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 | `src/controls.rs` | Volume, brightness, Bluetooth |
 | `src/popover.rs` | Quick-settings panel |
 | `src/icons.rs` | Speaker, sun, Bluetooth icons |
+| `src/dock.rs` | Dock (replaces the taskbar) |
 | `src/canvas.rs` | Pixel buffer for layered windows |
 | `src/island.rs` | Dynamic island window (layered, topmost, per-pixel alpha) |
 | `src/media.rs` | Now-playing info from Windows media controls (background thread) |

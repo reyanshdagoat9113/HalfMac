@@ -4,6 +4,7 @@
 mod canvas;
 mod claude;
 mod controls;
+mod dock;
 mod draw;
 mod glass;
 mod icons;
@@ -27,6 +28,7 @@ fn main() -> windows::core::Result<()> {
     island::init()?;
     topbar::init()?; // created after the island, then the island is lifted back on top
     island::raise();
+    dock::init()?; // replaces the Windows taskbar
 
     unsafe {
         let mut msg = MSG::default();
@@ -35,6 +37,7 @@ fn main() -> windows::core::Result<()> {
             DispatchMessageW(&msg);
         }
     }
+    dock::shutdown(); // bring the Windows taskbar back
     topbar::shutdown(); // give the reserved screen space back
     Ok(())
 }
