@@ -659,11 +659,6 @@ unsafe extern "system" fn on_foreground(
     if pid == GetCurrentProcessId() {
         return;
     }
-    // ...and onto the display where you just started working.
-    if let Some(m) = crate::ui::monitor_of_window(hwnd) {
-        crate::island::follow(m.rect, m.scale);
-        crate::island::raise();
-    }
     let name = app_name(hwnd);
     with_all(|b| {
         if b.app != name {
@@ -716,10 +711,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         WM_MOUSEMOVE => {
             let (mx, my) = xy(lp);
-            // The island follows the mouse onto this display.
-            if let Some((rect, scale)) = with_hwnd(hwnd, |b| (b.rect, b.scale)) {
-                crate::island::follow(rect, scale);
-            }
             with_hwnd(hwnd, |b| {
                 if !b.tracking {
                     let mut tme = TRACKMOUSEEVENT {
@@ -789,7 +780,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_WINDOWPOSCHANGING => {
             let pos = &mut *(lp.0 as *mut WINDOWPOS);
             if pos.flags.0 & SWP_NOZORDER.0 == 0 {
-                if let Some(island) = crate::island::hwnd() {
+                if let Some(island) = with_hwnd(hwnd, |b| b.rect).and_then(crate::island::hwnd_for) {
                     pos.hwndInsertAfter = island;
                 }
             }
