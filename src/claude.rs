@@ -131,7 +131,9 @@ pub fn draw(c: &mut Ctx, u: &LimitState, hover: Option<Hit>) {
 
     let message = |c: &mut Ctx, title: &str, sub: &str| {
         if c.fits(44.0) {
+            c.set_style(true, false);
             c.text(title, TEXT_X, 40.0, 14.0, [255, 255, 255], 1.0, TEXT_W);
+            c.set_style(false, false);
         }
         if c.fits(62.0) {
             c.text(sub, TEXT_X, 58.0, 12.0, [160, 160, 165], 1.0, TEXT_W);

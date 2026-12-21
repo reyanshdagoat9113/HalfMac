@@ -131,12 +131,14 @@ pub fn hit(lx: f32, ly: f32) -> Option<Hit> {
 pub fn draw(c: &mut Ctx, t: &Timer, hover: Option<Hit>) {
     // Big time (or "Done").
     if c.fits(52.0) {
+        c.set_style(true, true);
         if t.done {
             c.text("Done", 20.0, 46.0, 34.0, ACCENT, 1.0, 170.0);
         } else {
             let alpha = if t.active() { 1.0 } else { 0.4 };
             c.text(&t.label(), 20.0, 46.0, 34.0, [255, 255, 255], alpha, 170.0);
         }
+        c.set_style(false, false);
     }
 
     // Preset chips.

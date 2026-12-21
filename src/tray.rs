@@ -117,7 +117,9 @@ pub fn draw(c: &mut Ctx, t: &Tray, hover: Option<Hit>, drag_over: bool) {
         let col = [it.color[0].saturating_add(lift), it.color[1].saturating_add(lift), it.color[2].saturating_add(lift), 255];
         c.rrect(x, CHIP_Y, CHIP, CHIP, 12.0, col);
         let size = if it.label.len() > 3 { 10.5 } else { 12.0 };
+        c.set_style(true, false);
         c.text_c(&it.label, x + CHIP / 2.0, CHIP_Y + CHIP / 2.0 + 4.3, size, [255, 255, 255], 0.95);
+        c.set_style(false, false);
     }
     if t.items.len() > VISIBLE {
         let more = format!("+{}", t.items.len() - VISIBLE);

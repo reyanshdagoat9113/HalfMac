@@ -2,6 +2,7 @@
 //!
 //! Left: a logo button (opens Start) and the name of the app in front.
 //! Right: Wi-Fi, battery, and the date/time. Click them to open the matching Windows panel.
+//! The bar has no background at all: only the items are drawn.
 //! The island floats in the exact middle of this bar (see `island::TOP_MARGIN`).
 //!
 //! - It is a Windows "app bar", so maximized windows stop below it instead of under it.
@@ -15,7 +16,7 @@ use std::mem::size_of;
 use std::ptr::null_mut;
 use std::rc::Rc;
 
-use tiny_skia::{Color, Paint, Rect, Transform};
+use tiny_skia::{BlendMode, Paint, Rect, Transform};
 use windows::core::{w, Result, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::NetworkManagement::WiFi::*;
@@ -46,8 +47,10 @@ const ABN_FULLSCREENAPP: usize = 2;
 const TIMER_CLOCK: usize = 1;
 const CLOCK_24H: bool = true;
 
-/// Dark, slightly see-through bar.
-const BG: [u8; 4] = [10, 10, 12, 222];
+/// The bar itself is fully transparent. Text and icons get a soft dark shadow so they stay
+/// readable on bright wallpapers (alpha 0-255, offset in dp).
+const SHADOW_ALPHA: u8 = 120;
+const SHADOW_DY: f32 = 0.9;
 
 #[derive(Clone, Copy, PartialEq)]
 enum BarHit {
@@ -219,72 +222,121 @@ impl Bar {
         let s = self.scale;
         let (wpx, hpx) = (self.canvas.w as f32, self.canvas.h as f32);
 
-        // Background + hairline along the bottom edge.
-        let mut p = Paint::default();
-        p.set_color(Color::from_rgba8(BG[0], BG[1], BG[2], BG[3]));
-        if let Some(r) = Rect::from_xywh(0.0, 0.0, wpx, hpx) {
-            pm.fill_rect(r, &p, Transform::identity(), None);
-        }
-        p.set_color(Color::from_rgba8(255, 255, 255, 34));
-        if let Some(r) = Rect::from_xywh(0.0, hpx - s.max(1.0), wpx, s.max(1.0)) {
-            pm.fill_rect(r, &p, Transform::identity(), None);
-        }
-
         let mut guard = self.text.as_ref().map(|t| t.borrow_mut());
-        let mut c = Ctx { pm: &mut pm, text: guard.as_deref_mut(), logo: None, x: 0.0, y: 0.0, w: wpx, h: hpx, s, fade: 1.0 };
+        let mut c = Ctx {
+            pm: &mut pm,
+            text: guard.as_deref_mut(),
+            logo: None,
+            x: 0.0,
+            y: 0.0,
+            w: wpx,
+            h: hpx,
+            s,
+            fade: 1.0,
+            style: Default::default(),
+        };
         let total_w = wpx / s; // dp
         let mid = BAR_H / 2.0;
         let base = mid + 4.6; // text baseline for ~13 dp text
+
+        // ---- layout (dp) ----
+        let app = self.app.clone();
+        let clock = self.clock.clone();
+        c.set_style(false, false);
+        let clock_w = c.text_width(&clock, 13.0);
+        let clock_x = total_w - 14.0 - clock_w;
+        let mut x = clock_x - 22.0;
+
+        let battery = self.battery.map(|b| {
+            let label = format!("{}%", b.percent);
+            let tw = c.text_width(&label, 12.0);
+            let group = 25.0 + 5.0 + tw;
+            let left = x - group;
+            x = left - 22.0;
+            (b, label, tw, left, group)
+        });
+        let wifi = (self.wifi != Wifi::None).then(|| {
+            let cx = x - 9.0;
+            x = cx - 9.0 - 22.0;
+            cx
+        });
+
+        // ---- clickable areas ----
         let mut hits: Vec<([f32; 4], BarHit)> = Vec::new();
-        let mut hit = |c: &Ctx, lx0: f32, lx1: f32, h: BarHit| {
+        let mut area = |c: &Ctx, lx0: f32, lx1: f32, h: BarHit| {
             let (x0, y0) = c.pt(lx0, 4.0);
             let (x1, y1) = c.pt(lx1, BAR_H - 4.0);
             hits.push(([x0, y0, x1, y1], h));
         };
-        let hov = self.hover;
-        let backdrop = |c: &mut Ctx, lx0: f32, lx1: f32, h: BarHit| {
-            if hov == Some(h) {
-                c.rrect(lx0, 4.0, lx1 - lx0, BAR_H - 8.0, 6.0, [255, 255, 255, 30]);
+        area(&c, 8.0, 34.0, BarHit::Logo);
+        area(&c, clock_x - 8.0, total_w - 6.0, BarHit::Clock);
+        if let Some((_, _, _, left, group)) = &battery {
+            area(&c, left - 8.0, left + group + 8.0, BarHit::Battery);
+        }
+        if let Some(cx) = wifi {
+            area(&c, cx - 17.0, cx + 17.0, BarHit::Wifi);
+        }
+
+        // Hover highlight.
+        if let Some(h) = self.hover {
+            if let Some((r, _)) = hits.iter().find(|(_, k)| *k == h) {
+                let to_dp = |v: f32| v / s;
+                c.rrect(to_dp(r[0]), 4.0, to_dp(r[2] - r[0]), BAR_H - 8.0, 6.0, [255, 255, 255, 34]);
             }
-        };
-
-        // ---- left: logo + app name ----
-        backdrop(&mut c, 8.0, 34.0, BarHit::Logo);
-        hit(&c, 8.0, 34.0, BarHit::Logo);
-        let (lx, ly, sq, gap) = (15.0, mid - 5.6, 5.0, 1.2);
-        for (dx, dy) in [(0.0, 0.0), (sq + gap, 0.0), (0.0, sq + gap), (sq + gap, sq + gap)] {
-            c.rrect(lx + dx, ly + dy, sq, sq, 1.0, [255, 255, 255, 235]);
-        }
-        let app = self.app.clone();
-        c.text(&app, 42.0, base, 13.0, [255, 255, 255], 1.0, (total_w * 0.3).max(120.0));
-
-        // ---- right: clock, battery, wifi (laid out right to left) ----
-        let mut x = total_w - 14.0;
-
-        let clock = self.clock.clone();
-        let cw = c.text_width(&clock, 13.0);
-        backdrop(&mut c, x - cw - 8.0, x + 8.0, BarHit::Clock);
-        hit(&c, x - cw - 8.0, x + 8.0, BarHit::Clock);
-        c.text(&clock, x - cw, base, 13.0, [245, 245, 247], 1.0, cw + 8.0);
-        x -= cw + 22.0;
-
-        if let Some(b) = self.battery {
-            let label = format!("{}%", b.percent);
-            let tw = c.text_width(&label, 12.0);
-            let icon_w = 25.0;
-            let group = icon_w + 5.0 + tw;
-            backdrop(&mut c, x - group - 8.0, x + 8.0, BarHit::Battery);
-            hit(&c, x - group - 8.0, x + 8.0, BarHit::Battery);
-            draw_battery(&mut c, x - group, mid, b);
-            c.text(&label, x - tw, base - 0.4, 12.0, [245, 245, 247], 1.0, tw + 8.0);
-            x -= group + 22.0;
         }
 
-        if self.wifi != Wifi::None {
-            let wf = 18.0;
-            backdrop(&mut c, x - wf - 8.0, x + 8.0, BarHit::Wifi);
-            hit(&c, x - wf - 8.0, x + 8.0, BarHit::Wifi);
-            draw_wifi(&mut c, x - wf / 2.0, mid + 5.5, self.wifi);
+        // ---- draw everything twice: a dark shadow first, then the real thing ----
+        for pass in [Pass::Shadow, Pass::Normal] {
+            let dy = if pass == Pass::Shadow { SHADOW_DY } else { 0.0 };
+            let ink = |rgb: [u8; 3], a: f32| -> ([u8; 3], f32) {
+                if pass == Pass::Shadow { ([0, 0, 0], a * SHADOW_ALPHA as f32 / 255.0) } else { (rgb, a) }
+            };
+            let col = |rgba: [u8; 4]| -> [u8; 4] {
+                if pass == Pass::Shadow {
+                    [0, 0, 0, (rgba[3] as f32 * SHADOW_ALPHA as f32 / 255.0) as u8]
+                } else {
+                    rgba
+                }
+            };
+
+            // Logo: four squares.
+            let (lx, ly, sq, gap) = (15.0, mid - 5.6 + dy, 5.0, 1.2);
+            for (ox, oy) in [(0.0, 0.0), (sq + gap, 0.0), (0.0, sq + gap), (sq + gap, sq + gap)] {
+                c.rrect(lx + ox, ly + oy, sq, sq, 1.0, col([255, 255, 255, 235]));
+            }
+
+            // App name (semibold).
+            c.set_style(true, false);
+            let (rgb, a) = ink([255, 255, 255], 1.0);
+            c.text(&app, 42.0, base + dy, 13.0, rgb, a, (total_w * 0.3).max(120.0));
+            c.set_style(false, false);
+
+            // Clock.
+            let (rgb, a) = ink([245, 245, 247], 1.0);
+            c.text(&clock, clock_x, base + dy, 13.0, rgb, a, clock_w + 8.0);
+
+            // Battery.
+            if let Some((b, label, tw, left, _)) = &battery {
+                draw_battery(&mut c, *left, mid + dy, *b, &col);
+                let (rgb, a) = ink([245, 245, 247], 1.0);
+                c.text(label, left + 30.0, base - 0.4 + dy, 12.0, rgb, a, tw + 8.0);
+            }
+
+            // Wi-Fi.
+            if let Some(cx) = wifi {
+                draw_wifi(&mut c, cx, mid + 5.5 + dy, self.wifi, &col);
+            }
+        }
+
+        // Make every clickable area catch the mouse. A layered window ignores clicks on fully
+        // transparent pixels, so lay an invisible (alpha 1) tint under the items.
+        let mut p = Paint::default();
+        p.set_color_rgba8(0, 0, 0, 1);
+        p.blend_mode = BlendMode::DestinationOver;
+        for (r, _) in &hits {
+            if let Some(rect) = Rect::from_ltrb(r[0], r[1], r[2], r[3]) {
+                c.pm.fill_rect(rect, &p, Transform::identity(), None);
+            }
         }
 
         drop(guard);
@@ -293,16 +345,23 @@ impl Bar {
     }
 }
 
-fn draw_battery(c: &mut Ctx, lx: f32, mid: f32, b: Battery) {
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    Shadow,
+    Normal,
+}
+
+/// `col` turns a normal color into this pass's color (white-ish, or the dark shadow).
+fn draw_battery(c: &mut Ctx, lx: f32, mid: f32, b: Battery, col: &dyn Fn([u8; 4]) -> [u8; 4]) {
     let (w, h) = (22.0, 11.0);
     let top = mid - h / 2.0;
     // Outline + nub.
     let (x, y) = c.pt(lx + 0.5, top + 0.5);
     let s = c.s;
     if let Some(p) = crate::draw::rounded_rect(x, y, (w - 1.0) * s, (h - 1.0) * s, 3.2 * s) {
-        c.stroke(&p, 1.1, [255, 255, 255, 140], false);
+        c.stroke(&p, 1.1, col([255, 255, 255, 160]), false);
     }
-    c.rrect(lx + w + 0.8, mid - 2.2, 1.8, 4.4, 0.9, [255, 255, 255, 120]);
+    c.rrect(lx + w + 0.8, mid - 2.2, 1.8, 4.4, 0.9, col([255, 255, 255, 130]));
     // Fill.
     let color = if b.charging {
         [52, 199, 89, 255]
@@ -312,11 +371,11 @@ fn draw_battery(c: &mut Ctx, lx: f32, mid: f32, b: Battery) {
         [255, 255, 255, 235]
     };
     let inner = (w - 4.0) * (b.percent as f32 / 100.0).clamp(0.04, 1.0);
-    c.rrect(lx + 2.0, top + 2.0, inner, h - 4.0, 1.6, color);
+    c.rrect(lx + 2.0, top + 2.0, inner, h - 4.0, 1.6, col(color));
 }
 
 /// Three arcs and a dot, lit according to signal strength.
-fn draw_wifi(c: &mut Ctx, cx_dp: f32, base_dp: f32, state: Wifi) {
+fn draw_wifi(c: &mut Ctx, cx_dp: f32, base_dp: f32, state: Wifi, col: &dyn Fn([u8; 4]) -> [u8; 4]) {
     let lit = match state {
         Wifi::Connected(q) => 1 + (q.min(99) / 34) as usize, // 1..=3
         _ => 0,
@@ -326,13 +385,13 @@ fn draw_wifi(c: &mut Ctx, cx_dp: f32, base_dp: f32, state: Wifi) {
     let half = std::f32::consts::FRAC_PI_4 * 1.05;
     let up = -std::f32::consts::FRAC_PI_2;
     for (i, r) in [4.2f32, 7.4, 10.6].iter().enumerate() {
-        let a = if i < lit { 235 } else { 70 };
+        let a = if i < lit { 240 } else { 80 };
         if let Some(p) = arc_path(cx, cy, r * s, up - half, half * 2.0) {
-            c.stroke(&p, 1.4, [255, 255, 255, a], false);
+            c.stroke(&p, 1.5, col([255, 255, 255, a]), false);
         }
     }
-    let a = if lit > 0 { 235 } else { 70 };
-    c.rrect(cx_dp - 1.3, base_dp - 1.3, 2.6, 2.6, 1.3, [255, 255, 255, a]);
+    let a = if lit > 0 { 240 } else { 80 };
+    c.rrect(cx_dp - 1.4, base_dp - 1.4, 2.8, 2.8, 1.4, col([255, 255, 255, a]));
 }
 
 // ---------------------------------------------------------------- data sources
@@ -546,6 +605,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let (mx, my) = xy(lp);
             if let Some(Some(h)) = with(|b| b.hit_test(mx, my)) {
                 click(h);
+            }
+            crate::island::raise();
+            LRESULT(0)
+        }
+        // Clicking the bar must not activate it or lift it above the island.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        // Whatever asks to move the bar in the stacking order, keep it just below the island.
+        WM_WINDOWPOSCHANGING => {
+            let pos = &mut *(lp.0 as *mut WINDOWPOS);
+            if pos.flags.0 & SWP_NOZORDER.0 == 0 {
+                if let Some(island) = crate::island::hwnd() {
+                    pos.hwndInsertAfter = island;
+                }
             }
             LRESULT(0)
         }

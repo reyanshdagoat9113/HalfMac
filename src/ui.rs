@@ -11,7 +11,7 @@ use tiny_skia::{
 };
 
 use crate::draw::rounded_rect;
-use crate::text::TextRenderer;
+use crate::text::{Style, TextRenderer};
 
 /// Expanded pill size in dp. Every page is laid out inside this.
 pub const PILL_W: f32 = 300.0;
@@ -64,9 +64,15 @@ pub struct Ctx<'a> {
     pub h: f32,
     pub s: f32,
     pub fade: f32,
+    /// Font weight/number style for the next text calls.
+    pub style: Style,
 }
 
 impl Ctx<'_> {
+    pub fn set_style(&mut self, bold: bool, tabular: bool) {
+        self.style = Style { bold, tabular };
+    }
+
     /// Has the pill grown tall enough to contain something at `ly` dp from its top?
     pub fn fits(&self, ly: f32) -> bool {
         ly * self.s <= self.h
@@ -107,9 +113,9 @@ impl Ctx<'_> {
 
     pub fn text(&mut self, t: &str, lx: f32, base: f32, size: f32, rgb: [u8; 3], alpha: f32, max_w: f32) {
         let (x, y) = self.pt(lx, base);
-        let (s, fade) = (self.s, self.fade);
+        let (s, fade, st) = (self.s, self.fade, self.style);
         if let Some(tr) = self.text.as_deref_mut() {
-            tr.draw(self.pm, t, x, y, size * s, rgb, alpha * fade, max_w * s);
+            tr.draw(self.pm, t, x, y, size * s, rgb, alpha * fade, max_w * s, st);
         }
     }
 
@@ -133,8 +139,8 @@ impl Ctx<'_> {
     }
 
     pub fn text_width(&mut self, t: &str, size: f32) -> f32 {
-        let s = self.s;
-        self.text.as_deref_mut().map_or(0.0, |tr| tr.width(t, size * s) / s)
+        let (s, st) = (self.s, self.style);
+        self.text.as_deref_mut().map_or(0.0, |tr| tr.width(t, size * s, st) / s)
     }
 
     /// Text centered horizontally on `cx` dp.

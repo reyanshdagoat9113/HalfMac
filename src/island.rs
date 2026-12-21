@@ -202,6 +202,11 @@ pub fn init() -> Result<()> {
     Ok(())
 }
 
+/// The island's window handle (the top bar keeps itself just below it).
+pub fn hwnd() -> Option<HWND> {
+    with(|is| is.hwnd)
+}
+
 /// Put the island back above the top bar (both are topmost windows).
 pub fn raise() {
     with(|is| unsafe {
@@ -438,7 +443,7 @@ impl Island {
             drag_in: self.drag_in,
         };
         let mut text_guard = self.text.as_ref().map(|t| t.borrow_mut());
-        let mut ctx = Ctx { pm: &mut pm, text: text_guard.as_deref_mut(), logo: self.logo.as_ref(), x, y, w, h, s, fade: progress * progress };
+        let mut ctx = Ctx { pm: &mut pm, text: text_guard.as_deref_mut(), logo: self.logo.as_ref(), x, y, w, h, s, fade: progress * progress, style: Default::default() };
         draw_content(&mut ctx, &view);
 
         // tiny-skia gives premultiplied RGBA; Windows wants premultiplied BGRA.
@@ -511,7 +516,9 @@ fn draw_content(c: &mut Ctx, v: &View) {
         let (cx, cy) = (c.w / c.s / 2.0, c.h / c.s / 2.0);
         if v.timer.active() {
             let (label, col) = if v.timer.done { ("Done".to_string(), ACCENT) } else { (v.timer.label(), [255, 255, 255]) };
+            c.set_style(true, true);
             c.text_c(&label, cx, cy + 4.0, 11.0, col, 1.0);
+            c.set_style(false, false);
         } else if v.media.playing {
             c.rrect(9.0, cy - 3.0, 6.0, 6.0, 3.0, [52, 199, 89, 255]);
         }
@@ -563,7 +570,9 @@ fn draw_media(c: &mut Ctx, v: &View) {
     }
 
     if c.fits(38.0) {
+        c.set_style(true, false);
         c.text(&m.title, TEXT_X, 33.0, 15.0, [255, 255, 255], 1.0, TEXT_W);
+        c.set_style(false, false);
     }
     if !m.artist.is_empty() && c.fits(56.0) {
         c.text(&m.artist, TEXT_X, 51.0, 12.0, [160, 160, 165], 1.0, TEXT_W);
@@ -719,6 +728,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
+        // Clicking must never activate the window or change what is in front of what.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_HOTKEY => {
             claude::launch();
             LRESULT(0)

@@ -14,7 +14,8 @@ cargo run --release
 
 ## Top bar
 
-A slim bar across the top of your main screen, with the island floating in its exact middle like a notch.
+A slim, fully transparent bar across the top of your main screen (only the items are drawn, with a soft shadow so
+they stay readable on bright wallpapers), with the island floating in its exact middle like a notch.
 
 - Left: a logo button (opens Start) and the name of the app in front.
 - Right: Wi-Fi (signal bars), battery (turns green charging, red when low) and the date/time. Click them to open
@@ -23,7 +24,7 @@ A slim bar across the top of your main screen, with the island floating in its e
   fullscreen app is in front, and gives the space back when you quit.
 - Light: no polling loop. One timer ticks on the minute, a focus event updates the app name, and it only redraws
   when something changed. The font is shared with the island, so it costs no extra memory.
-- Set `CLOCK_24H` and `BG` at the top of `src/topbar.rs` for 12-hour time or another bar color.
+- Set `CLOCK_24H` at the top of `src/topbar.rs` for 12-hour time, or `SHADOW_ALPHA` to change the text shadow.
 
 ## Island
 
@@ -84,3 +85,6 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 
 - The Claude starburst in `assets/claude.png` is Anthropic's logo (from the Simple Icons set), used here only to mark the Claude launcher in a personal tool.
 - To see usage limits you must be signed in to Claude Code (a terminal login, separate from the Claude chat app): install it with `irm https://claude.ai/install.ps1 | iex` in PowerShell, run `claude`, and sign in with your Claude account in the browser window it opens.
+- All text is Inter (SIL Open Font License, `assets/Inter-LICENSE.txt`). Regular and SemiBold are trimmed to Latin
+  characters and embedded in the exe (about 26 KB each), so nothing needs installing. Digits in timers use a
+  fixed width so they don't wobble as they tick.
