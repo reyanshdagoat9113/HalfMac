@@ -96,13 +96,18 @@ Four pages. Switch with the mouse wheel, or click the tab icons on the right edg
 | Media | Album art, title, artist, previous / play-pause / next |
 | Timer | Tap 2m, 5m, 10m or 20m to start, `+1m` to add time, play/pause, stop. Shows the countdown in the small island, beeps and pops open when done |
 | Resources | Live CPU and memory graphs with the percentage (sampled once a second, only while this page is open) |
-| Claude | Button to open the Claude app (also `Ctrl+Alt+C`), plus your real 5-hour and weekly usage: percent used and time until reset |
+| AI | Button to open your AI tool (also `Ctrl+Alt+C`), plus its real 5-hour and weekly usage: percent used and time until reset. Pick **Claude**, **Codex** or **Antigravity** with the small gear at the top right: it opens a pop-up where you also set how often the limits refresh (2 / 5 / 10 / 30 min) and start-at-login |
 
-Usage comes from Anthropic's usage endpoint (unofficial, the one behind Claude's Usage page), using the
-sign-in token Claude Code keeps in `~/.claude/.credentials.json`. It is one read-only request every 5 minutes
-(and when you open the page, at most every 30 s). The token stays in memory, is never saved or sent
-anywhere else, and is never refreshed by this app (that could sign Claude Code out). If it expired, the page
-says "Login expired": use Claude Code once to renew it. If the endpoint changes, the page shows the HTTP status.
+Where the usage comes from (read-only, one request every few minutes and when you open the page, at most
+every 30 s; tokens stay in memory and are never saved, sent anywhere else, or refreshed by this app):
+
+- **Claude:** Anthropic's usage endpoint (unofficial), with the token Claude Code keeps in `~/.claude/.credentials.json`.
+- **Codex:** ChatGPT's usage endpoint (unofficial), with the token the Codex CLI keeps in `~/.codex/auth.json`.
+- **Antigravity:** Google has no token-based usage API, so HalfMac runs the supported command `agy usage --json`
+  (Antigravity CLI 1.5.22 or newer, signed in with `agy login`) in a hidden window and reads the result.
+
+If a token expired the page says "Login expired": use that tool once to renew it. If an endpoint changes, the page
+shows a short reason.
 
 ## Kept light
 
@@ -128,7 +133,8 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 | `src/text.rs` | Text drawing (fontdue + Segoe UI) |
 | `src/timer.rs` | Timer state and page |
 | `src/resources.rs` | Resources page: CPU and memory graphs |
-| `src/claude.rs` | Claude button and usage limits (WinHTTP) |
+| `src/ai.rs` | AI page: Claude / Codex / Antigravity launcher and usage limits (WinHTTP, `agy`) |
+| `src/aipanel.rs` | The AI settings pop-up (tool, refresh time, start at login) |
 | `src/ui.rs` | Shared drawing helpers and icons |
 | `src/spring.rs` | Spring animation used everywhere |
 | `src/draw.rs` | Drawing helpers (rounded rect) |
@@ -146,8 +152,8 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 
 ## Notes
 
-- The Claude starburst in `assets/claude.png` is Anthropic's logo (from the Simple Icons set), used here only to mark the Claude launcher in a personal tool.
-- To see usage limits you must be signed in to Claude Code (a terminal login, separate from the Claude chat app): install it with `irm https://claude.ai/install.ps1 | iex` in PowerShell, run `claude`, and sign in with your Claude account in the browser window it opens.
+- The Claude, Codex and Antigravity logos in `assets/ai-*.png` come from the LobeHub icon set (`@lobehub/icons-static-png`, MIT) and belong to Anthropic, OpenAI and Google. They are used here only to mark the launchers in a personal tool.
+- To see Claude limits you must be signed in to Claude Code (a terminal login, separate from the Claude chat app): install it with `irm https://claude.ai/install.ps1 | iex` in PowerShell, run `claude`, and sign in. For Codex run `codex login`; for Antigravity run `agy login`.
 - All text is Inter (SIL Open Font License, `assets/Inter-LICENSE.txt`). Regular and SemiBold are trimmed to Latin
   characters and embedded in the exe (about 26 KB each), so nothing needs installing. Digits in timers use a
   fixed width so they don't wobble as they tick.

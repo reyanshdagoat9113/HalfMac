@@ -1179,7 +1179,7 @@ fn aumid_of_path(path: &str) -> Option<String> {
 // ---------------------------------------------------------------- kept apps (pinned.txt)
 
 /// Where HalfMac keeps its small files. (Earlier builds used a folder called "my-windows": move it over.)
-fn app_dir() -> Option<std::path::PathBuf> {
+pub(crate) fn app_dir() -> Option<std::path::PathBuf> {
     let base = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").ok()?);
     let (dir, old) = (base.join("HalfMac"), base.join("my-windows"));
     if !dir.exists() && old.exists() {

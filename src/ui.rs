@@ -21,9 +21,9 @@ pub const BAR_H: f32 = 32.0;
 
 pub const ACCENT: [u8; 3] = [217, 119, 87];
 
-/// The Claude starburst (128x128 PNG embedded in the exe), decoded once at startup (~64 KB).
-pub fn load_logo() -> Option<Pixmap> {
-    let img = image::load_from_memory(include_bytes!("../assets/claude.png")).ok()?.to_rgba8();
+/// Decode a PNG into a premultiplied pixmap.
+pub fn decode_png(bytes: &[u8]) -> Option<Pixmap> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (w, h) = (img.width(), img.height());
     let mut data = img.into_raw();
     for px in data.chunks_exact_mut(4) {
@@ -46,8 +46,10 @@ pub enum Hit {
     Chip(usize),
     TimerPlay,
     TimerReset,
-    /// The Claude launch button.
+    /// The AI page launch button.
     Claude,
+    /// The AI page settings (gear) button.
+    AiGear,
 }
 
 pub struct Ctx<'a> {
@@ -119,6 +121,11 @@ impl Ctx<'_> {
     /// The Claude starburst, `size` dp square with its top-left at (lx, ly). `alpha` 0..1.
     pub fn logo(&mut self, lx: f32, ly: f32, size: f32, alpha: f32) {
         let Some(img) = self.logo else { return };
+        self.image(img, lx, ly, size, alpha);
+    }
+
+    /// Any image, `size` dp square with its top-left at (lx, ly).
+    pub fn image(&mut self, img: &Pixmap, lx: f32, ly: f32, size: f32, alpha: f32) {
         let (x, y) = self.pt(lx, ly);
         let side = size * self.s;
         let k = side / img.width() as f32;

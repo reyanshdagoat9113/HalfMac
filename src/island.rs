@@ -30,7 +30,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::claude::{self, LimitState, WM_USAGE};
+use crate::ai::{self, LimitState, WM_USAGE};
 use crate::draw::rounded_rect;
 use crate::media::{self, Cmd, MediaInfo, WM_MEDIA};
 use crate::spring::Spring;
@@ -92,7 +92,8 @@ struct Island {
     // interaction state
     alert_at: Option<Instant>,
     text: Option<Rc<RefCell<TextRenderer>>>,
-    logo: Option<Pixmap>,
+    /// The three AI tool logos (Claude, Codex, Antigravity).
+    logos: [Option<Pixmap>; 3],
     /// Blurred screen behind the whole window, for the acrylic look.
     backdrop: Option<Pixmap>,
 }
@@ -186,7 +187,7 @@ pub fn init() -> Result<()> {
                 usage: LimitState::Loading,
                 alert_at: None,
                 text: crate::text::shared(),
-                logo: crate::ui::load_logo(),
+                logos: ai::logo_bytes().map(crate::ui::decode_png),
                 backdrop: None,
             });
             crate::glass::exclude_from_capture(hwnd);
@@ -204,7 +205,7 @@ pub fn init() -> Result<()> {
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         media::start(hwnd.0 as isize);
-        claude::start(hwnd.0 as isize);
+        ai::start(hwnd.0 as isize);
 
     }
     Ok(())
@@ -215,7 +216,6 @@ pub fn hwnd() -> Option<HWND> {
     with(|is| is.hwnd)
 }
 
-/// Put the island back above the top bar (both are topmost windows).
 /// Move the island to another display (only while it is resting, so it never jumps away
 /// from under the mouse). Cheap when it is already there.
 pub fn follow(rect: RECT, scale: f32) {
@@ -236,6 +236,7 @@ pub fn on_fullscreen(rect: RECT, on: bool) {
     }
 }
 
+/// Put the island back above the top bar (both are topmost windows).
 pub fn raise() {
     with(|is| unsafe {
         let _ = SetWindowPos(is.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -339,7 +340,7 @@ impl Island {
         self.w.target = w * self.scale;
         self.h.target = h * self.scale;
         if expanded && self.page == 3 {
-            claude::refresh();
+            ai::refresh();
         }
         if !self.anim_on {
             unsafe { SetTimer(self.hwnd, TIMER_ANIM, FRAME_MS, None) };
@@ -421,7 +422,7 @@ impl Island {
                 (0..3).find(|&i| (lx - media_btn_x(i)).abs() <= 17.0 && (ly - BTN_Y).abs() <= 13.0).map(Hit::Media)
             }
             1 => timer::hit(lx, ly),
-            3 => claude::hit(lx, ly),
+            3 => ai::hit(lx, ly),
             _ => None,
         }
     }
@@ -437,7 +438,7 @@ impl Island {
         self.page = p % PAGES;
         self.hover = None;
         if self.page == 3 {
-            claude::refresh();
+            ai::refresh();
         }
         self.sync_res();
         self.render();
@@ -456,7 +457,8 @@ impl Island {
                 }
                 self.sync_clock();
             }
-            Hit::Claude => claude::launch(),
+            Hit::Claude => ai::launch(),
+            Hit::AiGear => crate::aipanel::toggle(self.hwnd, self.scale),
         }
         self.render();
     }
@@ -501,11 +503,12 @@ impl Island {
             timer: &self.timer,
             res: &self.res,
             usage: &self.usage,
+            logos: &self.logos,
             page: self.page,
             hover: self.hover,
         };
         let mut text_guard = self.text.as_ref().map(|t| t.borrow_mut());
-        let mut ctx = Ctx { pm: &mut pm, text: text_guard.as_deref_mut(), logo: self.logo.as_ref(), x, y, w, h, s: s * ZOOM, fade: progress * progress, style: Default::default() };
+        let mut ctx = Ctx { pm: &mut pm, text: text_guard.as_deref_mut(), logo: self.logos[ai::tool_index()].as_ref(), x, y, w, h, s: s * ZOOM, fade: progress * progress, style: Default::default() };
         draw_content(&mut ctx, &view);
 
         // tiny-skia gives premultiplied RGBA; Windows wants premultiplied BGRA.
@@ -564,6 +567,7 @@ struct View<'a> {
     timer: &'a Timer,
     res: &'a Resources,
     usage: &'a LimitState,
+    logos: &'a [Option<Pixmap>; 3],
     page: usize,
     hover: Option<Hit>,
 }
@@ -593,7 +597,7 @@ fn draw_content(c: &mut Ctx, v: &View) {
         0 => draw_media(c, v),
         1 => timer::draw(c, v.timer, v.hover),
         2 => crate::resources::draw(c, v.res),
-        _ => claude::draw(c, v.usage, v.hover),
+        _ => ai::draw(c, v.usage, v.hover, v.logos),
     }
 
     draw_nav(c, v.page, v.hover);
@@ -730,7 +734,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         // Clicking must never activate the window or change what is in front of what.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_HOTKEY => {
-            claude::launch();
+            ai::launch();
             LRESULT(0)
         }
         WM_MEDIA => {
@@ -745,7 +749,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_USAGE => {
             with(|is| {
-                is.usage = claude::latest();
+                is.usage = ai::latest();
                 is.render();
             });
             LRESULT(0)

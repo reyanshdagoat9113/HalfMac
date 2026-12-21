@@ -2,7 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod canvas;
-mod claude;
+mod ai;
 mod controls;
 mod dock;
 mod draw;
@@ -16,6 +16,7 @@ mod text;
 mod resources;
 mod timer;
 mod popover;
+mod aipanel;
 mod topbar;
 mod ui;
 
