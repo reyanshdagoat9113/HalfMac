@@ -46,6 +46,8 @@ they stay readable on bright wallpapers), with the island floating in its exact 
 - Click the volume, Bluetooth or brightness icon to open the quick-settings panel (Bluetooth switch, volume and
   brightness sliders; Esc or a click outside closes it). Scroll on the volume or brightness icon to change it.
   Brightness only works on laptop screens (external monitors don't expose it) and the icon is hidden otherwise.
+
+**Multiple displays:** every connected display gets its own top bar and its own auto-hiding dock (each with that display's scale). The island stays on the primary display. Plug or unplug a screen and HalfMac re-fits on its own.
 - The island uses the same acrylic glass: nearly solid while resting, more see-through when expanded.
 - It reserves its own strip, so maximized windows stop below it. It hides (together with the island) while a
   fullscreen app is in front, and gives the space back when you quit.
@@ -140,7 +142,7 @@ says "Login expired": use Claude Code once to renew it. If the endpoint changes,
 3. [x] Top bar: reserves screen space, app name, Wi-Fi, battery, clock
 4. [ ] Dock: pinned apps, icons, hover zoom
 5. [ ] Dock: running-app tracking, hide the Windows taskbar
-6. [ ] Polish: blur/glass, auto-hide, fullscreen detection, multi-monitor
+6. [ ] Polish: blur/glass, auto-hide, fullscreen detection
 
 ## Notes
 

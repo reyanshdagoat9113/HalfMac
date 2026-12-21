@@ -82,10 +82,15 @@ struct Battery {
 
 struct Bar {
     hwnd: HWND,
+    /// Which display this bar sits on (HMONITOR) and that display's area / scale.
+    mon: isize,
+    rect: RECT,
+    /// The bar on the primary display: owns the foreground hook and the quick-settings panel.
+    core: bool,
     scale: f32,
     canvas: Canvas,
     text: Option<Rc<RefCell<TextRenderer>>>,
-    hook: HWINEVENTHOOK,
+    hook: Option<HWINEVENTHOOK>,
     app: String,
     clock: String,
     battery: Option<Battery>,
@@ -99,15 +104,31 @@ struct Bar {
 }
 
 thread_local! {
-    static BAR: RefCell<Option<Bar>> = const { RefCell::new(None) };
+    /// One bar per connected display. The first one is the "core" bar (primary display).
+    static BAR: RefCell<Vec<Bar>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Run on the core (primary) bar.
 fn with<R>(f: impl FnOnce(&mut Bar) -> R) -> Option<R> {
-    BAR.with(|b| b.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+    BAR.with(|b| b.try_borrow_mut().ok().and_then(|mut g| g.iter_mut().find(|x| x.core).map(f)))
 }
 
-fn screen_width() -> i32 {
-    unsafe { GetSystemMetrics(SM_CXSCREEN) }
+/// Run on the bar that owns this window.
+fn with_hwnd<R>(hwnd: HWND, f: impl FnOnce(&mut Bar) -> R) -> Option<R> {
+    BAR.with(|b| b.try_borrow_mut().ok().and_then(|mut g| g.iter_mut().find(|x| x.hwnd == hwnd).map(f)))
+}
+
+/// Run on every bar.
+fn with_all(mut f: impl FnMut(&mut Bar)) {
+    BAR.with(|b| {
+        if let Ok(mut g) = b.try_borrow_mut() {
+            g.iter_mut().for_each(&mut f);
+        }
+    });
+}
+
+fn core_hwnd() -> Option<HWND> {
+    with(|b| b.hwnd)
 }
 
 pub fn init() -> Result<()> {
@@ -123,67 +144,129 @@ pub fn init() -> Result<()> {
         };
         RegisterClassW(&wc);
 
-        let scale = crate::ui::dpi_scale();
-        let (sw, bh) = (screen_width(), (BAR_H * scale).round() as i32);
-        let hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            class,
-            w!("HalfMac top bar"),
-            WS_POPUP,
-            0,
-            0,
-            sw,
-            bh,
-            None,
-            None,
-            hinst,
-            None,
-        )?;
-
-        crate::glass::exclude_from_capture(hwnd);
-        let canvas = Canvas::new(hwnd, sw, bh)?;
-        let hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
-
-        BAR.with(|b| {
-            *b.borrow_mut() = Some(Bar {
-                hwnd,
-                scale,
-                canvas,
-                text: crate::text::shared(),
-                hook,
-                app: app_name(GetForegroundWindow()),
-                clock: String::new(),
-                battery: None,
-                wifi: Wifi::None,
-                hover: None,
-                tracking: false,
-                vol: None,
-                has_brightness: controls::brightness().is_some(),
-                hits: Vec::new(),
-            });
-        });
-
-        // Reserve the strip at the top of the screen.
-        let mut abd = appbar_data(hwnd);
-        abd.uCallbackMessage = WM_APPBAR;
-        SHAppBarMessage(ABM_NEW, &mut abd);
-        with(|b| b.reserve());
-
-        with(|b| b.refresh_all());
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        let _ = crate::popover::init(hwnd);
-        controls::bt_refresh(hwnd.0 as isize);
-        arm_clock(hwnd);
+        sync_monitors();
+        let core = core_hwnd().ok_or_else(windows::core::Error::from_win32)?;
+        let _ = crate::popover::init(core);
+        controls::bt_refresh(core.0 as isize);
     }
     Ok(())
 }
 
+/// One transparent bar on one display.
+unsafe fn create_bar(m: &crate::ui::Mon, core: bool) -> Result<()> {
+    let hinst = GetModuleHandleW(None)?;
+    let scale = m.scale;
+    let (sw, bh) = (m.rect.right - m.rect.left, (BAR_H * scale).round() as i32);
+    let hwnd = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        w!("MyWindowsTopBar"),
+        w!("HalfMac top bar"),
+        WS_POPUP,
+        m.rect.left,
+        m.rect.top,
+        sw,
+        bh,
+        None,
+        None,
+        hinst,
+        None,
+    )?;
+
+    crate::glass::exclude_from_capture(hwnd);
+    let canvas = Canvas::new(hwnd, sw, bh)?;
+    let hook = core.then(|| SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT));
+
+    BAR.with(|b| {
+        b.borrow_mut().push(Bar {
+            hwnd,
+            mon: m.h,
+            rect: m.rect,
+            core,
+            scale,
+            canvas,
+            text: crate::text::shared(),
+            hook,
+            app: app_name(GetForegroundWindow()),
+            clock: String::new(),
+            battery: None,
+            wifi: Wifi::None,
+            hover: None,
+            tracking: false,
+            vol: None,
+            has_brightness: controls::brightness().is_some(),
+            hits: Vec::new(),
+        });
+    });
+
+    // Reserve the strip at the top of this display.
+    let mut abd = appbar_data(hwnd);
+    abd.uCallbackMessage = WM_APPBAR;
+    SHAppBarMessage(ABM_NEW, &mut abd);
+    with_hwnd(hwnd, |b| b.reserve());
+    with_hwnd(hwnd, |b| b.refresh_all());
+    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    arm_clock(hwnd);
+    Ok(())
+}
+
+unsafe fn destroy_bar(hwnd: HWND) {
+    let gone = BAR.with(|b| {
+        let mut g = b.borrow_mut();
+        g.iter().position(|x| x.hwnd == hwnd).map(|i| g.remove(i))
+    });
+    if gone.is_some() {
+        let mut abd = appbar_data(hwnd);
+        SHAppBarMessage(ABM_REMOVE, &mut abd);
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+/// Make the set of bars match the connected displays: re-fit the ones that stay, add new
+/// ones, drop the ones whose display is gone. The core bar always sits on the primary display.
+fn sync_monitors() {
+    let mons = crate::ui::monitors();
+    if mons.is_empty() {
+        return;
+    }
+    let snap: Vec<(HWND, bool, isize)> = BAR.with(|b| b.borrow().iter().map(|x| (x.hwnd, x.core, x.mon)).collect());
+    let refit = |hwnd: HWND, m: &crate::ui::Mon| {
+        with_hwnd(hwnd, |b| {
+            b.mon = m.h;
+            b.rect = m.rect;
+            b.scale = m.scale;
+            b.reserve();
+        });
+    };
+    unsafe {
+        match snap.iter().find(|s| s.1) {
+            Some(core) => refit(core.0, &mons[0]),
+            None => {
+                let _ = create_bar(&mons[0], true);
+            }
+        }
+        for m in mons.iter().skip(1) {
+            match snap.iter().find(|s| !s.1 && s.2 == m.h) {
+                Some(s) => refit(s.0, m),
+                None => {
+                    let _ = create_bar(m, false);
+                }
+            }
+        }
+        for s in snap.iter().filter(|s| !s.1 && !mons.iter().skip(1).any(|m| m.h == s.2)) {
+            destroy_bar(s.0);
+        }
+    }
+    crate::island::raise();
+}
+
 /// Give the reserved screen space back (call when the app quits).
 pub fn shutdown() {
-    with(|b| unsafe {
+    with_all(|b| unsafe {
         let mut abd = appbar_data(b.hwnd);
         SHAppBarMessage(ABM_REMOVE, &mut abd);
-        let _ = UnhookWinEvent(b.hook);
+        if let Some(h) = b.hook.take() {
+            let _ = UnhookWinEvent(h);
+        }
     });
 }
 
@@ -204,11 +287,10 @@ impl Bar {
     /// Ask Windows for the top strip, then move the bar into the area it granted.
     fn reserve(&mut self) {
         unsafe {
-            self.scale = crate::ui::dpi_scale();
-            let (sw, bh) = (screen_width(), (BAR_H * self.scale).round() as i32);
+            let (sw, bh) = (self.rect.right - self.rect.left, (BAR_H * self.scale).round() as i32);
             let _ = self.canvas.resize(sw, bh);
             let mut abd = appbar_data(self.hwnd);
-            abd.rc = RECT { left: 0, top: 0, right: sw, bottom: bh };
+            abd.rc = RECT { left: self.rect.left, top: self.rect.top, right: self.rect.right, bottom: self.rect.top + bh };
             SHAppBarMessage(ABM_QUERYPOS, &mut abd);
             abd.rc.bottom = abd.rc.top + bh;
             SHAppBarMessage(ABM_SETPOS, &mut abd);
@@ -578,9 +660,9 @@ unsafe extern "system" fn on_foreground(
         return;
     }
     let name = app_name(hwnd);
-    with(|b| {
+    with_all(|b| {
         if b.app != name {
-            b.app = name;
+            b.app = name.clone();
             b.render();
         }
     });
@@ -608,13 +690,16 @@ fn win_key(extra: Option<u8>) {
     }
 }
 
-fn click(h: BarHit) {
+/// Where a bar sits (for the panel that opens under it): right edge, top, scale.
+type Anchor = (i32, i32, f32);
+
+fn click(h: BarHit, anchor: Anchor) {
     match h {
         BarHit::Logo => win_key(None),
         BarHit::Clock => win_key(Some(VK_N.0 as u8)),
         BarHit::Wifi => open("ms-availablenetworks:"),
         BarHit::Battery => open("ms-settings:batterysaver"),
-        BarHit::Volume | BarHit::Bluetooth | BarHit::Brightness => crate::popover::toggle(),
+        BarHit::Volume | BarHit::Bluetooth | BarHit::Brightness => crate::popover::toggle(anchor.0, anchor.1, anchor.2),
     }
 }
 
@@ -626,7 +711,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         WM_MOUSEMOVE => {
             let (mx, my) = xy(lp);
-            with(|b| {
+            with_hwnd(hwnd, |b| {
                 if !b.tracking {
                     let mut tme = TRACKMOUSEEVENT {
                         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -649,7 +734,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         m if m == windows::Win32::UI::Controls::WM_MOUSELEAVE => {
-            with(|b| {
+            with_hwnd(hwnd, |b| {
                 b.tracking = false;
                 if b.hover.take().is_some() {
                     b.render();
@@ -659,15 +744,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_LBUTTONUP => {
             let (mx, my) = xy(lp);
-            if let Some(Some(h)) = with(|b| b.hit_test(mx, my)) {
-                click(h);
+            if let Some((Some(h), anchor)) = with_hwnd(hwnd, |b| (b.hit_test(mx, my), (b.rect.right, b.rect.top, b.scale))) {
+                click(h, anchor);
             }
             crate::island::raise();
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
             let delta = (wp.0 >> 16) as i16 as f32 / 120.0;
-            with(|b| match b.hover {
+            with_hwnd(hwnd, |b| match b.hover {
                 Some(BarHit::Volume) => {
                     let (v, _) = b.vol.unwrap_or((0.0, false));
                     let nv = (v + delta * 0.04).clamp(0.0, 1.0);
@@ -685,7 +770,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         m if m == WM_CONTROLS => {
-            with(|b| b.render());
+            with_all(|b| b.render());
             crate::popover::on_controls();
             LRESULT(0)
         }
@@ -703,25 +788,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TIMER => {
             if wp.0 == TIMER_CLOCK {
-                with(|b| b.refresh_all());
+                with_hwnd(hwnd, |b| b.refresh_all());
                 arm_clock(hwnd);
             } else if wp.0 == TIMER_DISPLAY {
                 let _ = KillTimer(hwnd, TIMER_DISPLAY);
-                with(|b| b.reserve());
+                sync_monitors();
             }
             LRESULT(0)
         }
         // Plugging in / unplugging: update the battery right away.
         WM_POWERBROADCAST => {
-            with(|b| {
+            with_hwnd(hwnd, |b| {
                 b.battery = read_battery();
                 b.render();
             });
             LRESULT(1)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
-            with(|b| b.reserve());
-            SetTimer(hwnd, TIMER_DISPLAY, 800, None); // the new scale can arrive a moment late
+            // Every bar gets this; only the core bar does the work (it may add/remove the others).
+            if with_hwnd(hwnd, |b| b.core) == Some(true) {
+                sync_monitors();
+                SetTimer(hwnd, TIMER_DISPLAY, 800, None); // the new scale can arrive a moment late
+            }
             LRESULT(0)
         }
         WM_APPBAR => {
@@ -732,14 +820,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     if !fullscreen {
                         let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     }
-                    crate::island::set_visible(!fullscreen);
-                    crate::dock::set_suspended(fullscreen);
+                    // A fullscreen app on this display: this display's dock steps aside too
+                    // (and the island, if it is the primary display).
+                    if let Some((core, rect)) = with_hwnd(hwnd, |b| (b.core, b.rect)) {
+                        if core {
+                            crate::island::set_visible(!fullscreen);
+                        }
+                        crate::dock::set_suspended_on(rect, fullscreen);
+                    }
                     if !fullscreen {
                         crate::island::raise();
                     }
                 }
                 ABN_POSCHANGED => {
-                    with(|b| b.reserve());
+                    with_hwnd(hwnd, |b| b.reserve());
                 }
                 _ => {}
             }

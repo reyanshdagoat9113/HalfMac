@@ -264,18 +264,54 @@ pub fn draw_nav(c: &mut Ctx, page: usize, hover: Option<Hit>) {
     }
 }
 
-/// DPI scale (1.0 = 96 dpi) of the primary monitor *right now*. `GetDpiForSystem` is frozen at
-/// launch, so it goes stale when a monitor is plugged in or out.
-pub fn dpi_scale() -> f32 {
-    use windows::Win32::Foundation::POINT;
-    use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+/// One connected display.
+#[derive(Clone, Copy)]
+pub struct Mon {
+    /// The HMONITOR, as a number (stable while the display stays connected).
+    pub h: isize,
+    /// Full area of the display, in virtual-screen pixels.
+    pub rect: windows::Win32::Foundation::RECT,
+    pub primary: bool,
+    /// DPI scale of this display (1.0 = 96 dpi).
+    pub scale: f32,
+}
+
+/// DPI scale of one monitor.
+fn scale_of(mon: windows::Win32::Graphics::Gdi::HMONITOR) -> f32 {
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (mut x, mut y) = (0u32, 0u32);
     unsafe {
-        let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        let (mut x, mut y) = (0u32, 0u32);
         if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut x, &mut y).is_ok() && x > 0 {
             return x as f32 / 96.0;
         }
         windows::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96.0
     }
+}
+
+/// Every connected display, the primary one first.
+pub fn monitors() -> Vec<Mon> {
+    use windows::Win32::Foundation::{BOOL, LPARAM, RECT, TRUE};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+    unsafe extern "system" fn cb(h: HMONITOR, _dc: HDC, _r: *mut RECT, lp: LPARAM) -> BOOL {
+        let out = &mut *(lp.0 as *mut Vec<Mon>);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(h, &mut mi).as_bool() {
+            out.push(Mon { h: h.0 as isize, rect: mi.rcMonitor, primary: mi.dwFlags & 1 != 0, scale: scale_of(h) });
+        }
+        TRUE
+    }
+    let mut v: Vec<Mon> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut v as *mut _ as isize));
+    }
+    v.sort_by_key(|m| !m.primary);
+    v
+}
+
+/// DPI scale of the primary monitor *right now*. `GetDpiForSystem` is frozen at launch, so it
+/// goes stale when a monitor is plugged in or out.
+pub fn dpi_scale() -> f32 {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+    unsafe { scale_of(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)) }
 }

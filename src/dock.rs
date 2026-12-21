@@ -87,6 +87,11 @@ struct Item {
 
 struct Dock {
     hwnd: HWND,
+    /// Which display this dock sits on (HMONITOR) and that display's area.
+    mon: isize,
+    rect: RECT,
+    /// The dock on the primary display: owns the hooks and hides the Windows taskbar.
+    core: bool,
     scale: f32,
     canvas: Canvas,
     text: Option<Rc<RefCell<TextRenderer>>>,
@@ -121,11 +126,32 @@ struct Dock {
 }
 
 thread_local! {
-    static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) };
+    /// One dock per connected display. `core` marks the one on the primary display.
+    static DOCK: RefCell<Vec<Dock>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Run on the core (primary) dock.
 fn with<R>(f: impl FnOnce(&mut Dock) -> R) -> Option<R> {
-    DOCK.with(|d| d.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+    DOCK.with(|d| d.try_borrow_mut().ok().and_then(|mut g| g.iter_mut().find(|x| x.core).map(f)))
+}
+
+/// Run on the dock that owns this window.
+fn with_hwnd<R>(hwnd: HWND, f: impl FnOnce(&mut Dock) -> R) -> Option<R> {
+    DOCK.with(|d| d.try_borrow_mut().ok().and_then(|mut g| g.iter_mut().find(|x| x.hwnd == hwnd).map(f)))
+}
+
+/// Run on the dock whose edge strip this is.
+fn with_edge<R>(edge: HWND, f: impl FnOnce(&mut Dock) -> R) -> Option<R> {
+    DOCK.with(|d| d.try_borrow_mut().ok().and_then(|mut g| g.iter_mut().find(|x| x.edge == edge).map(f)))
+}
+
+/// Run on every dock.
+fn with_all(mut f: impl FnMut(&mut Dock)) {
+    DOCK.with(|d| {
+        if let Ok(mut g) = d.try_borrow_mut() {
+            g.iter_mut().for_each(&mut f);
+        }
+    });
 }
 
 fn natural_w(n: usize, sep: bool) -> f32 {
@@ -136,116 +162,174 @@ fn natural_w(n: usize, sep: bool) -> f32 {
 pub fn init() -> Result<()> {
     unsafe {
         let hinst = GetModuleHandleW(None)?;
-        let class = w!("MyWindowsDock");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: hinst.into(),
-            lpszClassName: class,
+            lpszClassName: w!("MyWindowsDock"),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             ..Default::default()
         };
         RegisterClassW(&wc);
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
-
-        let scale = crate::ui::dpi_scale();
-        let win_w_dp = natural_w(7, true) + 2.0 * SIDE;
-        let (ww, wh) = ((win_w_dp * scale).round() as i32, ((HEAD + DH + BOTTOM) * scale).round() as i32);
-        let hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            class,
-            w!("HalfMac dock"),
-            WS_POPUP,
-            0,
-            0,
-            ww,
-            wh,
-            None,
-            None,
-            hinst,
-            None,
-        )?;
-        HWND_DOCK.store(hwnd.0 as isize, Ordering::Relaxed);
-
-        // A thin invisible strip along the bottom edge: touching it brings the dock up.
-        let edge_class = w!("MyWindowsDockEdge");
+        // The thin invisible strip along the bottom edge (touching it brings the dock up).
         let ewc = WNDCLASSW {
             lpfnWndProc: Some(edge_proc),
             hInstance: hinst.into(),
-            lpszClassName: edge_class,
+            lpszClassName: w!("MyWindowsDockEdge"),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
             ..Default::default()
         };
         RegisterClassW(&ewc);
-        let edge = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            edge_class,
-            w!("HalfMac dock edge"),
-            WS_POPUP,
-            0,
-            0,
-            10,
-            2,
-            None,
-            None,
-            hinst,
-            None,
-        )?;
-        let _ = SetLayeredWindowAttributes(edge, COLORREF(0), 1, LWA_ALPHA); // visible to the mouse, invisible to the eye
-        crate::glass::exclude_from_capture(edge);
-        crate::glass::exclude_from_capture(hwnd);
-        let canvas = Canvas::new(hwnd, ww, wh)?;
 
-        // Window opened / closed / shown / hidden (debounced), and focus changes.
-        let hooks = vec![
-            SetWinEventHook(0x8001, 0x8003, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT),
-            SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT),
-        ];
-
-        DOCK.with(|d| {
-            *d.borrow_mut() = Some(Dock {
-                hwnd,
-                scale,
-                canvas,
-                text: crate::text::shared(),
-                items: Vec::new(),
-                icons: HashMap::new(),
-                lnk_cache: HashMap::new(),
-                seen: Vec::new(),
-                mouse: None,
-                hover: None,
-                rects: Vec::new(),
-                tracking: false,
-                hooks,
-                tb_hook: None,
-                taskbar_state: 0,
-                hidden: Vec::new(),
-                win_w_dp,
-                cur: Vec::new(),
-                anim_on: false,
-                pins: load_pins(),
-                menu_open: false,
-                slide: 0.0,
-                shown: false,
-                suspended: false,
-                away: 0,
-                edge,
-                body: [0.0; 3],
-            });
-        });
-
-        with(|d| {
-            d.hide_taskbar();
-            d.refresh();
-        });
-        let _ = ShowWindow(edge, SW_SHOWNOACTIVATE);
+        sync_monitors();
+        with(|d| d.hide_taskbar());
     }
     Ok(())
 }
 
+/// One dock (and its edge strip) on one display.
+unsafe fn create_dock(m: &crate::ui::Mon, core: bool) -> Result<()> {
+    let hinst = GetModuleHandleW(None)?;
+    let scale = m.scale;
+    let win_w_dp = natural_w(7, true) + 2.0 * SIDE;
+    let (ww, wh) = ((win_w_dp * scale).round() as i32, ((HEAD + DH + BOTTOM) * scale).round() as i32);
+    let hwnd = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        w!("MyWindowsDock"),
+        w!("HalfMac dock"),
+        WS_POPUP,
+        m.rect.left,
+        m.rect.top,
+        ww,
+        wh,
+        None,
+        None,
+        hinst,
+        None,
+    )?;
+    if core {
+        HWND_DOCK.store(hwnd.0 as isize, Ordering::Relaxed);
+    }
+    let edge = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        w!("MyWindowsDockEdge"),
+        w!("HalfMac dock edge"),
+        WS_POPUP,
+        0,
+        0,
+        10,
+        2,
+        None,
+        None,
+        hinst,
+        None,
+    )?;
+    let _ = SetLayeredWindowAttributes(edge, COLORREF(0), 1, LWA_ALPHA); // visible to the mouse, invisible to the eye
+    crate::glass::exclude_from_capture(edge);
+    crate::glass::exclude_from_capture(hwnd);
+    let canvas = Canvas::new(hwnd, ww, wh)?;
+
+    // Window opened / closed / shown / hidden (debounced), and focus changes. One set of hooks
+    // is enough: the core dock refreshes all the docks.
+    let hooks = if core {
+        vec![
+            SetWinEventHook(0x8001, 0x8003, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT),
+            SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT),
+        ]
+    } else {
+        Vec::new()
+    };
+
+    DOCK.with(|d| {
+        d.borrow_mut().push(Dock {
+            hwnd,
+            mon: m.h,
+            rect: m.rect,
+            core,
+            scale,
+            canvas,
+            text: crate::text::shared(),
+            items: Vec::new(),
+            icons: HashMap::new(),
+            lnk_cache: HashMap::new(),
+            seen: Vec::new(),
+            mouse: None,
+            hover: None,
+            rects: Vec::new(),
+            tracking: false,
+            hooks,
+            tb_hook: None,
+            taskbar_state: 0,
+            hidden: Vec::new(),
+            win_w_dp,
+            cur: Vec::new(),
+            anim_on: false,
+            pins: load_pins(),
+            menu_open: false,
+            slide: 0.0,
+            shown: false,
+            suspended: false,
+            away: 0,
+            edge,
+            body: [0.0; 3],
+        });
+    });
+    with_hwnd(hwnd, |d| d.refresh());
+    let _ = ShowWindow(edge, SW_SHOWNOACTIVATE);
+    Ok(())
+}
+
+unsafe fn destroy_dock(hwnd: HWND) {
+    let gone = DOCK.with(|d| {
+        let mut g = d.borrow_mut();
+        g.iter().position(|x| x.hwnd == hwnd).map(|i| g.remove(i))
+    });
+    if let Some(d) = gone {
+        let _ = DestroyWindow(d.edge);
+        let _ = DestroyWindow(d.hwnd);
+    }
+}
+
+/// Make the docks match the connected displays (see the same idea in topbar.rs).
+fn sync_monitors() {
+    let mons = crate::ui::monitors();
+    if mons.is_empty() {
+        return;
+    }
+    let snap: Vec<(HWND, bool, isize)> = DOCK.with(|d| d.borrow().iter().map(|x| (x.hwnd, x.core, x.mon)).collect());
+    let refit = |hwnd: HWND, m: &crate::ui::Mon| {
+        with_hwnd(hwnd, |d| {
+            d.mon = m.h;
+            d.rect = m.rect;
+            d.scale = m.scale;
+            d.relayout();
+        });
+    };
+    unsafe {
+        match snap.iter().find(|s| s.1) {
+            Some(core) => refit(core.0, &mons[0]),
+            None => {
+                let _ = create_dock(&mons[0], true);
+            }
+        }
+        for m in mons.iter().skip(1) {
+            match snap.iter().find(|s| !s.1 && s.2 == m.h) {
+                Some(s) => refit(s.0, m),
+                None => {
+                    let _ = create_dock(m, false);
+                }
+            }
+        }
+        for s in snap.iter().filter(|s| !s.1 && !mons.iter().skip(1).any(|m| m.h == s.2)) {
+            destroy_dock(s.0);
+        }
+    }
+}
+
 /// Give the taskbar back (call when the app quits).
 pub fn shutdown() {
-    with(|d| unsafe {
+    with_all(|d| unsafe {
         let _ = DestroyWindow(d.edge);
         if let Some(h) = d.tb_hook.take() {
             let _ = UnhookWinEvent(h);
@@ -253,7 +337,9 @@ pub fn shutdown() {
         for h in d.hooks.drain(..) {
             let _ = UnhookWinEvent(h);
         }
-        d.show_taskbar();
+        if d.core {
+            d.show_taskbar();
+        }
     });
 }
 
@@ -276,9 +362,14 @@ pub fn restore_taskbar() {
     }
 }
 
-/// Fullscreen app in front (game, video): keep the dock and its edge strip out of the way.
-pub fn set_suspended(on: bool) {
-    with(|d| unsafe {
+/// Fullscreen app in front on the display with this area (game, video): keep that display's
+/// dock and its edge strip out of the way.
+pub fn set_suspended_on(area: RECT, on: bool) {
+    with_all(|d| unsafe {
+        let r = d.rect;
+        if (r.left, r.top, r.right, r.bottom) != (area.left, area.top, area.right, area.bottom) {
+            return;
+        }
         d.suspended = on;
         if on {
             d.shown = false;
@@ -417,6 +508,8 @@ impl Dock {
     // ------------------------------------------------------------ items
 
     fn refresh(&mut self) {
+        // Pins may have been changed from another display's dock.
+        self.pins = load_pins();
         let wins = running_windows();
 
         let mut items: Vec<Item> = Vec::new();
@@ -505,18 +598,17 @@ impl Dock {
 
     /// Resize and re-center the window for the current number of icons, then redraw.
     fn relayout(&mut self) {
-        self.scale = crate::ui::dpi_scale();
         let s = self.scale;
         self.win_w_dp = natural_w(self.items.len(), self.sep_idx().is_some()) + 2.0 * SIDE;
         unsafe {
-            let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let (sw, sh) = (self.rect.right - self.rect.left, self.rect.bottom - self.rect.top);
             let (ww, wh) = (((self.win_w_dp * s).round() as i32).min(sw), ((HEAD + DH + BOTTOM) * s).round() as i32);
             let _ = self.canvas.resize(ww, wh);
 
-            let (wx, wy) = ((sw - ww) / 2, sh - wh);
+            let (wx, wy) = (self.rect.left + (sw - ww) / 2, self.rect.top + sh - wh);
             let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, wx, wy, ww, wh, SWP_NOACTIVATE | SWP_NOZORDER);
-            // Edge strip: the full width of the screen, 2 px tall, at the very bottom.
-            let _ = SetWindowPos(self.edge, HWND_TOPMOST, 0, sh - 2, sw, 2, SWP_NOACTIVATE);
+            // Edge strip: the full width of this display, 2 px tall, at the very bottom.
+            let _ = SetWindowPos(self.edge, HWND_TOPMOST, self.rect.left, self.rect.bottom - 2, sw, 2, SWP_NOACTIVATE);
         }
         self.render();
     }
@@ -581,11 +673,11 @@ impl Dock {
                 return;
             }
             let s = self.scale;
-            let sh = GetSystemMetrics(SM_CYSCREEN);
+            let (bottom, left, right) = (self.rect.bottom, self.rect.left, self.rect.right);
             let (x0, x1) = (r.left as f32 + self.body[0] - 30.0 * s, r.left as f32 + self.body[0] + self.body[2] + 30.0 * s);
             let y0 = r.top as f32 + self.body[1] - 14.0 * s;
             let (px, py) = (pt.x as f32, pt.y as f32);
-            let inside = (px >= x0 && px <= x1 && py >= y0) || pt.y >= sh - 3; // parked on the edge counts too
+            let inside = (px >= x0 && px <= x1 && py >= y0) || (pt.y >= bottom - 3 && pt.x >= left && pt.x < right); // parked on the edge counts too
             if inside {
                 self.away = 0;
             } else {
@@ -1320,7 +1412,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         WM_MOUSEMOVE => {
             let (mx, my) = xy(lp);
-            with(|d| {
+            with_hwnd(hwnd, |d| {
                 if !d.tracking {
                     let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                     let _ = TrackMouseEvent(&mut tme);
@@ -1333,7 +1425,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         m if m == WM_MOUSELEAVE => {
-            with(|d| {
+            with_hwnd(hwnd, |d| {
                 d.tracking = false;
                 d.mouse = None;
                 d.hover = None;
@@ -1343,7 +1435,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_LBUTTONUP => {
             let (mx, my) = xy(lp);
-            with(|d| {
+            with_hwnd(hwnd, |d| {
                 if let Some(i) = d.hit(mx as f32, my as f32) {
                     d.activate(i);
                 }
@@ -1352,7 +1444,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_RBUTTONUP => {
             let (mx, my) = xy(lp);
-            if let Some((idx, entries)) = with(|d| {
+            if let Some((idx, entries)) = with_hwnd(hwnd, |d| {
                 d.menu_open = true;
                 d.menu_plan(mx as f32, my as f32)
             }) {
@@ -1360,7 +1452,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let cmd = show_menu(hwnd, &entries);
                 if cmd == CMD_ADD {
                     let picked = pick_app();
-                    with(|d| {
+                    with_hwnd(hwnd, |d| {
                         d.menu_open = false;
                         if let Some(p) = picked {
                             if !d.pins.contains(&p) {
@@ -1372,26 +1464,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     });
                 } else if cmd == CMD_AUTOSTART {
                     crate::startup::set(!crate::startup::is_enabled());
-                    with(|d| d.menu_open = false);
+                    with_hwnd(hwnd, |d| d.menu_open = false);
                 } else if cmd == CMD_QUIT {
-                    with(|d| d.menu_open = false);
+                    with_hwnd(hwnd, |d| d.menu_open = false);
                     PostQuitMessage(0);
                 } else {
-                    with(|d| {
+                    with_hwnd(hwnd, |d| {
                         d.menu_open = false;
                         d.away = 0;
                         d.run_cmd(idx, cmd);
                     });
                 }
             } else {
-                with(|d| d.menu_open = false);
+                with_hwnd(hwnd, |d| d.menu_open = false);
             }
+            // Pins / windows may have changed: bring every display's dock up to date.
+            SetTimer(HWND(HWND_DOCK.load(Ordering::Relaxed) as *mut c_void), TIMER_REFRESH, 60, None);
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_TIMER => {
             if wp.0 == TIMER_ANIM {
-                with(|d| {
+                with_hwnd(hwnd, |d| {
                     let moving = d.step();
                     d.render();
                     d.hover = d.mouse.and_then(|_| d.hover);
@@ -1405,20 +1499,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 });
             } else if wp.0 == TIMER_DISPLAY {
                 let _ = KillTimer(hwnd, TIMER_DISPLAY);
-                with(|d| d.relayout());
+                sync_monitors();
             } else if wp.0 == TIMER_HIDE {
-                with(|d| d.check_away());
+                with_hwnd(hwnd, |d| d.check_away());
             } else if wp.0 == TIMER_REFRESH {
                 let _ = KillTimer(hwnd, TIMER_REFRESH);
-                with(|d| {
-                    d.refresh();
-                });
+                with_all(|d| d.refresh());
             }
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
-            with(|d| d.relayout());
-            SetTimer(hwnd, TIMER_DISPLAY, 800, None); // the new scale can arrive a moment late
+            // Every dock gets this; the core one re-fits all of them (and adds/removes docks).
+            if with_hwnd(hwnd, |d| d.core) == Some(true) {
+                sync_monitors();
+                SetTimer(hwnd, TIMER_DISPLAY, 800, None); // the new scale can arrive a moment late
+            }
             LRESULT(0)
         }
         m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
@@ -1436,7 +1531,7 @@ unsafe extern "system" fn edge_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     match msg {
         WM_MOUSEMOVE => {
             if wp.0 & 0x0001 == 0 {
-                with(|d| d.set_shown(true));
+                with_edge(hwnd, |d| d.set_shown(true));
             }
             LRESULT(0)
         }

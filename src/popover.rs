@@ -48,6 +48,8 @@ struct Panel {
     hwnd: HWND,
     bar: isize,
     scale: f32,
+    /// Right edge and top of the bar it opens under (px).
+    anchor: (i32, i32),
     canvas: Canvas,
     text: Option<Rc<RefCell<TextRenderer>>>,
     visible: bool,
@@ -104,6 +106,7 @@ pub fn init(bar: HWND) -> Result<()> {
                 hwnd,
                 bar: bar.0 as isize,
                 scale,
+                anchor: (0, 0),
                 canvas,
                 text: crate::text::shared(),
                 visible: false,
@@ -134,16 +137,21 @@ pub fn hide() {
     }
 }
 
-pub fn toggle() {
+/// Open or close the panel under the bar whose right edge / top / scale are given.
+pub fn toggle(right: i32, top: i32, scale: f32) {
     if is_visible() {
         hide();
     } else {
-        show();
+        show(right, top, scale);
     }
 }
 
-pub fn show() {
-    let Some(h) = with(|p| p.prepare()) else { return };
+pub fn show(right: i32, top: i32, scale: f32) {
+    let Some(h) = with(|p| {
+        p.anchor = (right, top);
+        p.scale = scale;
+        p.prepare()
+    }) else { return };
     unsafe {
         let _ = ShowWindow(h, SW_SHOW);
         let _ = SetForegroundWindow(h);
@@ -162,7 +170,6 @@ pub fn on_controls() {
 impl Panel {
     /// Place, snapshot the background, draw. Returns the window to show.
     fn prepare(&mut self) -> HWND {
-        self.scale = crate::ui::dpi_scale();
         let s = self.scale;
         unsafe {
             let (cw, ch) = (((BODY_W + 2.0 * M) * s).round() as i32, ((BODY_H + 2.0 * M) * s).round() as i32);
@@ -170,9 +177,8 @@ impl Panel {
                 let _ = self.canvas.resize(cw, ch);
                 let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, cw, ch, SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOREDRAW);
             }
-            let sw = GetSystemMetrics(SM_CXSCREEN);
-            let x = sw - ((8.0 + M + BODY_W) * s).round() as i32;
-            let y = ((BAR_H + 4.0 - M) * s).round() as i32;
+            let x = self.anchor.0 - ((8.0 + M + BODY_W) * s).round() as i32;
+            let y = self.anchor.1 + ((BAR_H + 4.0 - M) * s).round() as i32;
             let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
         }
         self.vol = controls::volume();

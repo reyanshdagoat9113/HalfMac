@@ -22,6 +22,15 @@ pub struct Canvas {
     pm: Option<Pixmap>,
 }
 
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteDC(self.mem_dc);
+            let _ = DeleteObject(self.dib);
+        }
+    }
+}
+
 impl Canvas {
     pub fn new(hwnd: HWND, w: i32, h: i32) -> Result<Self> {
         unsafe {
