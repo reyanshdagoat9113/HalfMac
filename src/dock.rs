@@ -952,7 +952,15 @@ impl Dock {
         if !active && (mx - start).abs() < 6.0 {
             return;
         }
-        let mut to = self.hit(mx, my).unwrap_or(from);
+        // Judge by where each slot really is (not where a gliding icon happens to be right now),
+        // otherwise an icon sliding past the mouse would get swapped back and forth.
+        let half_gap = GAP * self.scale / 2.0;
+        let mut to = (0..self.rects.len())
+            .find(|&k| {
+                let off = self.offs.get(k).copied().unwrap_or(0.0);
+                mx >= self.rects[k][0] - off - half_gap && mx <= self.rects[k][2] - off + half_gap
+            })
+            .unwrap_or(from);
         if !self.is_pinned(to) {
             to = from;
         }
