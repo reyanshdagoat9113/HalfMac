@@ -16,6 +16,8 @@ pub static SCROLL_PAGES: AtomicBool = AtomicBool::new(true);
 pub static TIMER_BEEP: AtomicBool = AtomicBool::new(true);
 pub static TIMER_POPUP: AtomicBool = AtomicBool::new(true);
 pub static ALL_DISPLAYS: AtomicBool = AtomicBool::new(true);
+/// Dock always visible (true) or sliding away until the mouse touches the bottom edge (false).
+pub static DOCK_FIXED: AtomicBool = AtomicBool::new(false);
 
 /// How much bigger or smaller than normal the island is drawn.
 pub fn size_factor() -> f32 {
@@ -55,6 +57,7 @@ pub fn load() {
             "timer_beep" => TIMER_BEEP.store(b, Relaxed),
             "timer_popup" => TIMER_POPUP.store(b, Relaxed),
             "all_displays" => ALL_DISPLAYS.store(b, Relaxed),
+            "dock_fixed" => DOCK_FIXED.store(b, Relaxed),
             _ => {}
         }
     }
@@ -63,7 +66,7 @@ pub fn load() {
 pub fn save() {
     let b = |a: &AtomicBool| a.load(Relaxed) as u8;
     let text = format!(
-        "open_on_click={}\nspeed={}\nsize={}\nstart_page={}\nscroll_pages={}\ntimer_beep={}\ntimer_popup={}\nall_displays={}\n",
+        "open_on_click={}\nspeed={}\nsize={}\nstart_page={}\nscroll_pages={}\ntimer_beep={}\ntimer_popup={}\nall_displays={}\ndock_fixed={}\n",
         b(&OPEN_ON_CLICK),
         SPEED.load(Relaxed),
         SIZE.load(Relaxed),
@@ -72,6 +75,7 @@ pub fn save() {
         b(&TIMER_BEEP),
         b(&TIMER_POPUP),
         b(&ALL_DISPLAYS),
+        b(&DOCK_FIXED),
     );
     if let Some(f) = file() {
         let _ = std::fs::write(f, text);

@@ -184,6 +184,7 @@ pub fn init() -> Result<()> {
 
         sync_monitors();
         with(|d| d.hide_taskbar());
+        apply_mode();
     }
     Ok(())
 }
@@ -379,6 +380,22 @@ pub fn set_suspended_on(area: RECT, on: bool) {
             let _ = ShowWindow(d.edge, SW_HIDE);
         } else {
             let _ = ShowWindow(d.edge, SW_SHOWNOACTIVATE);
+            if crate::settings::DOCK_FIXED.load(std::sync::atomic::Ordering::Relaxed) {
+                d.set_shown(true);
+            }
+        }
+    });
+}
+
+/// Apply the "Dock: auto-hide / always shown" setting to every dock right now.
+pub fn apply_mode() {
+    let fixed = crate::settings::DOCK_FIXED.load(std::sync::atomic::Ordering::Relaxed);
+    with_all(|d| {
+        if fixed {
+            d.set_shown(true);
+        } else {
+            d.away = 0; // the usual timer now slides it away once the mouse is off it
+            d.kick();
         }
     });
 }
@@ -644,6 +661,10 @@ impl Dock {
     /// Slide the dock up (mouse at the bottom edge) or away (mouse left it).
     fn set_shown(&mut self, v: bool) {
         if v == self.shown || (v && self.suspended) {
+            return;
+        }
+        // "Always shown": the dock never slides away on its own.
+        if !v && !self.suspended && crate::settings::DOCK_FIXED.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
         self.shown = v;

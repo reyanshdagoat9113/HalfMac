@@ -40,7 +40,7 @@ cargo run --release
 A slim, fully transparent bar across the top of your main screen (only the items are drawn, with a soft shadow so
 they stay readable on bright wallpapers), with the island floating in its exact middle like a notch.
 
-- Four buttons sit next to the app name: all windows (Win+Tab), switch window (goes through every open window in a fixed order, not most-recent-first), switch desktop (next one, and from the last back to the first) and new desktop (Ctrl+Win+D). Right-click switch window or switch desktop to go back.
+- Four buttons sit in fixed spots between the logo and the app name: all windows (Win+Tab), switch window (goes through every open window in a fixed order, not most-recent-first), switch desktop (next one, and from the last back to the first) and new desktop (Ctrl+Win+D). Right-click switch window or switch desktop to go back.
 
 - Left: a logo button (opens Start) and the name of the app in front.
 - Right: volume, Bluetooth and brightness icons, Wi-Fi (signal bars), battery (turns green charging, red when low) and the date/time. Click them to open

@@ -29,7 +29,7 @@ use crate::ui::Ctx;
 // Layout (dp). The window is the body plus a margin that holds the soft shadow.
 const M: f32 = 14.0;
 const BODY_W: f32 = 280.0;
-const BODY_H: f32 = 312.0;
+const BODY_H: f32 = 340.0;
 const PAD: f32 = 20.0;
 const TAB_Y: f32 = 16.0;
 const TAB_H: f32 = 28.0;
@@ -53,6 +53,7 @@ enum Id {
     Size,
     Anim,
     AllDisp,
+    Dock,
     Login,
 }
 
@@ -78,6 +79,7 @@ fn rows(tab: usize) -> &'static [Row] {
         _ => &[
             Row::Seg(Id::Size, "Island size", &["Small", "Normal", "Large"]),
             Row::Seg(Id::Anim, "Animation", &["Snappy", "Normal", "Relaxed"]),
+            Row::Seg(Id::Dock, "Dock", &["Auto-hide", "Always shown"]),
             Row::Toggle(Id::AllDisp, "Show on all displays"),
             Row::Toggle(Id::Login, "Start HalfMac at login"),
         ],
@@ -105,6 +107,7 @@ fn value(id: Id) -> usize {
         Id::Size => cfg::SIZE.load(Relaxed) as usize,
         Id::Anim => cfg::SPEED.load(Relaxed) as usize,
         Id::AllDisp => cfg::ALL_DISPLAYS.load(Relaxed) as usize,
+        Id::Dock => cfg::DOCK_FIXED.load(Relaxed) as usize,
         Id::Login => crate::startup::is_enabled() as usize,
     }
 }
@@ -124,9 +127,13 @@ fn apply(id: Id, v: usize) {
                 Id::Size => cfg::SIZE.store(v as u8, Relaxed),
                 Id::Anim => cfg::SPEED.store(v as u8, Relaxed),
                 Id::AllDisp => cfg::ALL_DISPLAYS.store(v == 1, Relaxed),
+                Id::Dock => cfg::DOCK_FIXED.store(v == 1, Relaxed),
                 _ => {}
             }
             cfg::save();
+            if id == Id::Dock {
+                crate::dock::apply_mode();
+            }
             if matches!(id, Id::Size | Id::AllDisp) {
                 crate::island::refit();
             }

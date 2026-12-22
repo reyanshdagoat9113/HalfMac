@@ -379,16 +379,14 @@ impl Bar {
             }
         }
 
-        // Window buttons, right after the app name.
-        c.set_style(true, false);
-        let name_w = c.text_width(&app, 13.0).min((total_w * 0.3).max(120.0));
-        c.set_style(false, false);
+        // Window buttons: fixed spots right after the logo (they never move with the app name).
         let mut wbtn: Vec<(BarHit, f32)> = Vec::new();
-        let mut bx = 42.0 + name_w + 18.0;
+        let mut bx = 42.0;
         for h in [BarHit::TaskView, BarHit::SwitchWin, BarHit::SwitchDesk, BarHit::NewDesk] {
             wbtn.push((h, bx + 13.0));
             bx += 28.0;
         }
+        let name_x = bx + 8.0;
 
         // ---- clickable areas ----
         let mut hits: Vec<([f32; 4], BarHit)> = Vec::new();
@@ -443,7 +441,7 @@ impl Bar {
             // App name (semibold).
             c.set_style(true, false);
             let (rgb, a) = ink([255, 255, 255], 1.0);
-            c.text(&app, 42.0, base + dy, 13.0, rgb, a, (total_w * 0.3).max(120.0));
+            c.text(&app, name_x, base + dy, 13.0, rgb, a, (total_w * 0.3).max(120.0));
             c.set_style(false, false);
 
             // Window buttons.
