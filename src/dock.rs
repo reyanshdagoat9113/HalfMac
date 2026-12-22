@@ -67,6 +67,8 @@ const TIMER_REFRESH: usize = 1;
 const TIMER_ANIM: usize = 2;
 const TIMER_HIDE: usize = 3;
 const TIMER_DISPLAY: usize = 4;
+const TIMER_PVSHOW: usize = 5; // hover long enough: open the window previews
+const TIMER_PVWATCH: usize = 6; // while previews are open: close them once the mouse is away
 const BIN_PATH: &str = "shell:RecycleBinFolder";
 const MAX_ICON_PX: u32 = 128;
 
@@ -125,6 +127,8 @@ struct Dock {
     reserved: bool,
     /// Dragging a kept app to reorder: (item index, mouse x where it started, moved enough to count).
     drag: Option<(usize, f32, bool)>,
+    /// Consecutive checks with the mouse away from both the icon and the preview card.
+    pv_miss: u32,
     /// The glass body inside the window, in px: x, y, width (for the hide check).
     body: [f32; 3],
 }
@@ -279,6 +283,7 @@ unsafe fn create_dock(m: &crate::ui::Mon, core: bool) -> Result<()> {
             edge,
             reserved: false,
             drag: None,
+            pv_miss: 0,
             body: [0.0; 3],
         });
     });
@@ -381,6 +386,9 @@ pub fn set_suspended_on(area: RECT, on: bool) {
             return;
         }
         d.suspended = on;
+        if on {
+            crate::preview::hide();
+        }
         d.reserve(!on && crate::settings::DOCK_FIXED.load(std::sync::atomic::Ordering::Relaxed));
         if on {
             d.shown = false;
@@ -735,7 +743,8 @@ impl Dock {
             let (x0, x1) = (r.left as f32 + self.body[0] - 30.0 * s, r.left as f32 + self.body[0] + self.body[2] + 30.0 * s);
             let y0 = r.top as f32 + self.body[1] - 14.0 * s;
             let (px, py) = (pt.x as f32, pt.y as f32);
-            let inside = (px >= x0 && px <= x1 && py >= y0) || (pt.y >= bottom - 3 && pt.x >= left && pt.x < right); // parked on the edge counts too
+            let inside = (px >= x0 && px <= x1 && py >= y0) || (pt.y >= bottom - 3 && pt.x >= left && pt.x < right) // parked on the edge counts too
+                || crate::preview::contains_cursor();
             if inside {
                 self.away = 0;
             } else {
@@ -896,6 +905,27 @@ impl Dock {
             let half_gap = GAP * s / 2.0;
             px >= r[0] - half_gap && px <= r[2] + half_gap && py >= r[1].min(body_top) && py <= r[3] + PADY * s
         })
+    }
+
+    /// Open the window previews for the icon under the mouse (if it has open windows).
+    fn show_preview(&mut self) {
+        let Some(i) = self.hover else { return };
+        let Some(it) = self.items.get(i) else { return };
+        if it.wins.is_empty() || self.slide < 0.9 || self.drag.is_some() || self.menu_open {
+            return;
+        }
+        let Some(r) = self.rects.get(i).copied() else { return };
+        unsafe {
+            let mut wr = RECT::default();
+            if GetWindowRect(self.hwnd, &mut wr).is_err() {
+                return;
+            }
+            let anchor = wr.left + ((r[0] + r[2]) / 2.0) as i32;
+            let bottom = wr.top + (self.body[1] - 8.0 * self.scale) as i32;
+            crate::preview::show(&crate::preview::windows_with_titles(&it.wins), anchor, bottom, self.rect, self.scale);
+            self.pv_miss = 0;
+            SetTimer(self.hwnd, TIMER_PVWATCH, 150, None);
+        }
     }
 
     /// Is this icon a kept app (the only kind that can be dragged around)?
@@ -1541,8 +1571,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 d.mouse = Some(mx as f32);
                 if d.drag.is_some() {
                     d.drag_to(mx as f32, my as f32);
+                    crate::preview::hide();
                 }
+                let before = d.hover;
                 d.hover = d.hit(mx as f32, my as f32);
+                if d.hover != before && d.drag.is_none() {
+                    let has = d.hover.and_then(|i| d.items.get(i)).map(|it| !it.wins.is_empty()).unwrap_or(false);
+                    if has {
+                        if crate::preview::is_visible() {
+                            d.show_preview(); // already open: follow the mouse to the next app
+                        } else {
+                            SetTimer(hwnd, TIMER_PVSHOW, 450, None);
+                        }
+                    } else {
+                        let _ = KillTimer(hwnd, TIMER_PVSHOW);
+                    }
+                }
                 d.kick();
             });
             LRESULT(0)
@@ -1552,6 +1596,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 d.tracking = false;
                 d.mouse = None;
                 d.hover = None;
+                let _ = KillTimer(hwnd, TIMER_PVSHOW);
                 d.kick();
             });
             LRESULT(0)
@@ -1577,6 +1622,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     // Dropped: tell the other displays' docks about the new order.
                     unsafe { SetTimer(HWND(HWND_DOCK.load(Ordering::Relaxed) as *mut c_void), TIMER_REFRESH, 60, None) };
                 } else if let Some(i) = d.hit(mx as f32, my as f32) {
+                    crate::preview::hide();
                     d.activate(i);
                 }
             });
@@ -1588,6 +1634,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_RBUTTONUP => {
             let (mx, my) = xy(lp);
+            crate::preview::hide();
             if let Some((idx, entries)) = with_hwnd(hwnd, |d| {
                 d.menu_open = true;
                 d.menu_plan(mx as f32, my as f32)
@@ -1644,6 +1691,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             } else if wp.0 == TIMER_DISPLAY {
                 let _ = KillTimer(hwnd, TIMER_DISPLAY);
                 sync_monitors();
+            } else if wp.0 == TIMER_PVSHOW {
+                let _ = KillTimer(hwnd, TIMER_PVSHOW);
+                with_hwnd(hwnd, |d| d.show_preview());
+            } else if wp.0 == TIMER_PVWATCH {
+                with_hwnd(hwnd, |d| {
+                    if !crate::preview::is_visible() {
+                        let _ = KillTimer(hwnd, TIMER_PVWATCH);
+                        return;
+                    }
+                    let on_icon = d.hover.and_then(|i| d.items.get(i)).map(|it| !it.wins.is_empty()).unwrap_or(false);
+                    if on_icon || crate::preview::contains_cursor() {
+                        d.pv_miss = 0;
+                    } else {
+                        d.pv_miss += 1;
+                        if d.pv_miss >= 3 || d.slide < 0.9 {
+                            crate::preview::hide();
+                            let _ = KillTimer(hwnd, TIMER_PVWATCH);
+                        }
+                    }
+                });
             } else if wp.0 == TIMER_HIDE {
                 with_hwnd(hwnd, |d| d.check_away());
             } else if wp.0 == TIMER_REFRESH {

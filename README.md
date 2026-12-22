@@ -73,6 +73,7 @@ or Wi-Fi. Hidden while a fullscreen app (game, video) is in front.
 - Add / remove: right-click an icon for Keep in Dock / Remove from Dock / Close / Open (Recycle Bin: Empty).
   Right-click the dock's empty space for Add App to Dock... (pick an .exe or shortcut). The kept list is saved in
   `%LOCALAPPDATA%\\HalfMac\\pinned.txt` (first run starts from what was pinned to your Windows taskbar).
+- Hover an app that has open windows for a moment and a card with live pictures of its windows pops up above the dock (Windows draws the pictures itself, so it costs no extra memory). Click a picture to bring that window up, middle-click to close it.
 - Drag a kept app left or right to change its place; the new order is saved. (Apps that are only running, and the Recycle Bin, stay where they are.)
 - Laid out like the Mac dock: big bare icons packed close, in a low capsule only a little taller than they are.
   They grow smoothly near the mouse (a short animation that only runs while they move) and a small frosted
@@ -128,6 +129,7 @@ shows a short reason.
 | `src/glass.rs` | Glass look: capture, blur, tint, rim |
 | `src/controls.rs` | Volume, brightness, Bluetooth |
 | `src/popover.rs` | Quick-settings panel |
+| `src/preview.rs` | Dock window previews (live thumbnails) |
 | `src/icons.rs` | Speaker, sun, Bluetooth icons |
 | `src/dock.rs` | Dock (replaces the taskbar) |
 | `src/canvas.rs` | Pixel buffer for layered windows |
