@@ -29,7 +29,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, TrackMouseEvent, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_D, VK_LEFT,
-    VK_LWIN, VK_MENU, VK_N, VK_RIGHT, VK_SHIFT, VK_TAB,
+    VK_LWIN, VK_N, VK_RIGHT, VK_TAB,
 };
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ShellExecuteW, ABE_TOP, ABM_ACTIVATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
@@ -793,14 +793,14 @@ fn click_back(h: BarHit) {
     if h == BarHit::SwitchDesk {
         step_desktop(false);
     } else if h == BarHit::SwitchWin {
-        combo(&[VK_MENU.0, VK_SHIFT.0], VK_TAB.0);
+        crate::dock::cycle_windows(false);
     }
 }
 
 fn click(h: BarHit, anchor: Anchor) {
     match h {
         BarHit::TaskView => combo(&[VK_LWIN.0], VK_TAB.0),
-        BarHit::SwitchWin => combo(&[VK_MENU.0], VK_TAB.0),
+        BarHit::SwitchWin => crate::dock::cycle_windows(true),
         BarHit::SwitchDesk => step_desktop(true),
         BarHit::NewDesk => combo(&[VK_CONTROL.0, VK_LWIN.0], VK_D.0),
         BarHit::Logo => win_key(None),

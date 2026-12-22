@@ -1007,12 +1007,37 @@ unsafe extern "system" fn collect_windows(h: HWND, lp: LPARAM) -> BOOL {
     TRUE
 }
 
-fn running_windows() -> Vec<(String, String, isize)> {
+pub fn running_windows() -> Vec<(String, String, isize)> {
     let mut col = Collect { out: Vec::new(), me: unsafe { GetCurrentProcessId() } };
     unsafe {
         let _ = EnumWindows(Some(collect_windows), LPARAM(&mut col as *mut _ as isize));
     }
     col.out
+}
+
+/// Bring the next (or previous) open window to the front, in a fixed order that does not change
+/// when you switch (unlike Alt+Tab, which goes by most recently used). Goes round and round.
+pub fn cycle_windows(forward: bool) {
+    let mut all: Vec<isize> = running_windows().into_iter().map(|w| w.2).collect();
+    all.sort_unstable();
+    all.dedup();
+    if all.is_empty() {
+        return;
+    }
+    unsafe {
+        let fg = GetForegroundWindow().0 as isize;
+        let n = all.len();
+        let next = match all.iter().position(|&h| h == fg) {
+            Some(i) if forward => (i + 1) % n,
+            Some(i) => (i + n - 1) % n,
+            None => 0,
+        };
+        let h = HWND(all[next] as *mut c_void);
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(h);
+    }
 }
 
 // ---------------------------------------------------------------- icons
