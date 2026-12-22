@@ -56,10 +56,10 @@ const PADX: f32 = 12.0;
 const PADY: f32 = 10.0; // keeps the dock the same height as before (66 dp)
 const BODY_R: f32 = 24.0;
 const SEP_EXTRA: f32 = 2.0 * GAP; // room for the divider before the Recycle Bin
-const HEAD: f32 = 64.0; // room above the dock for magnified icons and the name label
+const HEAD: f32 = 76.0; // room above the dock for magnified icons and the name label
 const BOTTOM: f32 = 10.0; // gap under the dock
 const SIDE: f32 = 80.0; // extra width each side for magnification
-const MAG: f32 = 0.16; // extra size at the mouse (0.16 = 16% bigger)
+const MAG: f32 = 0.26; // extra size at the mouse (0.26 = 26% bigger)
 const REACH: f32 = 120.0; // how far the magnification spreads
 const DH: f32 = ICON + 2.0 * PADY;
 
