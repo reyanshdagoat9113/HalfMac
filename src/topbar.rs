@@ -737,10 +737,61 @@ fn combo(mods: &[u16], key: u16) {
     }
 }
 
+/// (current index, count) of the virtual desktops, read from the registry (no polling: only on click).
+fn desktops() -> Option<(usize, usize)> {
+    use windows::Win32::System::Registry::*;
+    unsafe {
+        let mut key = HKEY::default();
+        let path = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops");
+        if RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_READ, &mut key).is_err() {
+            return None;
+        }
+        let read = |name: PCWSTR| -> Option<Vec<u8>> {
+            let mut len = 0u32;
+            RegQueryValueExW(key, name, None, None, None, Some(&mut len)).ok().ok()?;
+            let mut buf = vec![0u8; len as usize];
+            RegQueryValueExW(key, name, None, None, Some(buf.as_mut_ptr()), Some(&mut len)).ok().ok()?;
+            buf.truncate(len as usize);
+            Some(buf)
+        };
+        let ids = read(w!("VirtualDesktopIDs"));
+        let cur = read(w!("CurrentVirtualDesktop"));
+        let _ = RegCloseKey(key);
+        let (ids, cur) = (ids?, cur?);
+        if cur.len() < 16 || ids.len() < 16 || ids.len() % 16 != 0 {
+            return None;
+        }
+        let idx = ids.chunks(16).position(|c| c == &cur[..16])?;
+        Some((idx, ids.len() / 16))
+    }
+}
+
+/// Step to the next (or previous) desktop; from the last one go round to the first (and back).
+fn step_desktop(forward: bool) {
+    let key = if forward { VK_RIGHT.0 } else { VK_LEFT.0 };
+    let wrap = match desktops() {
+        Some((i, n)) if n > 1 && ((forward && i + 1 == n) || (!forward && i == 0)) => Some(n - 1),
+        _ => None,
+    };
+    match wrap {
+        None => combo(&[VK_CONTROL.0, VK_LWIN.0], key),
+        Some(n) => {
+            // Go the other way n-1 times, with a short pause so Windows doesn't drop presses.
+            let opposite = if forward { VK_LEFT.0 } else { VK_RIGHT.0 };
+            std::thread::spawn(move || {
+                for _ in 0..n {
+                    combo(&[VK_CONTROL.0, VK_LWIN.0], opposite);
+                    std::thread::sleep(std::time::Duration::from_millis(220));
+                }
+            });
+        }
+    }
+}
+
 /// Right-click: the "back" version of a button (previous desktop).
 fn click_back(h: BarHit) {
     if h == BarHit::SwitchDesk {
-        combo(&[VK_CONTROL.0, VK_LWIN.0], VK_LEFT.0);
+        step_desktop(false);
     } else if h == BarHit::SwitchWin {
         combo(&[VK_MENU.0, VK_SHIFT.0], VK_TAB.0);
     }
@@ -750,7 +801,7 @@ fn click(h: BarHit, anchor: Anchor) {
     match h {
         BarHit::TaskView => combo(&[VK_LWIN.0], VK_TAB.0),
         BarHit::SwitchWin => combo(&[VK_MENU.0], VK_TAB.0),
-        BarHit::SwitchDesk => combo(&[VK_CONTROL.0, VK_LWIN.0], VK_RIGHT.0),
+        BarHit::SwitchDesk => step_desktop(true),
         BarHit::NewDesk => combo(&[VK_CONTROL.0, VK_LWIN.0], VK_D.0),
         BarHit::Logo => win_key(None),
         BarHit::Clock => win_key(Some(VK_N.0 as u8)),

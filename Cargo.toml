@@ -1,6 +1,6 @@
 [package]
 name = "halfmac"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 description = "HalfMac: macOS-style dynamic island, top bar and dock for Windows 11"
 
