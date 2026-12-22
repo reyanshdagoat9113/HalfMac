@@ -210,7 +210,7 @@ impl Pv {
                 let slot = (cw * s, THUMB_H * s);
                 let src = HWND(*h as *mut std::ffi::c_void);
                 let mut thumb = 0isize;
-                let mut pic = [0i32; 4];
+                let pic;
                 if let Ok(t) = DwmRegisterThumbnail(self.thumbs, src) {
                     if let Ok(sz) = DwmQueryThumbnailSourceSize(t) {
                         if sz.cx > 0 && sz.cy > 0 {
