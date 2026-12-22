@@ -20,7 +20,7 @@ use tiny_skia::{
     SpreadMode, Transform,
 };
 use windows::core::{w, Interface, Result, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{BOOL, CloseHandle, COLORREF, POINT, SIZE, HWND, LPARAM, LRESULT, RECT, TRUE, WPARAM};
+use windows::Win32::Foundation::{BOOL, CloseHandle, COLORREF, SIZE, HWND, LPARAM, LRESULT, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, WIN32_FIND_DATAW};
@@ -129,6 +129,8 @@ struct Dock {
     drag: Option<(usize, f32, bool)>,
     /// Consecutive checks with the mouse away from both the icon and the preview card.
     pv_miss: u32,
+    /// Icons that have just changed places glide into their new spot: leftover x offset, px.
+    offs: Vec<f32>,
     /// The glass body inside the window, in px: x, y, width (for the hide check).
     body: [f32; 3],
 }
@@ -284,6 +286,7 @@ unsafe fn create_dock(m: &crate::ui::Mon, core: bool) -> Result<()> {
             reserved: false,
             drag: None,
             pv_miss: 0,
+            offs: Vec::new(),
             body: [0.0; 3],
         });
     });
@@ -767,6 +770,15 @@ impl Dock {
             self.slide += d * if self.shown { 0.55 } else { 0.3 };
             moving = true;
         }
+        self.offs.resize(self.items.len(), 0.0);
+        for o in self.offs.iter_mut() {
+            if o.abs() < 0.4 {
+                *o = 0.0;
+            } else {
+                *o *= 0.80; // a gentle glide (smaller = snappier)
+                moving = true;
+            }
+        }
         let t = self.targets();
         self.cur.resize(t.len(), 1.0);
         for (c, t) in self.cur.iter_mut().zip(t) {
@@ -835,19 +847,20 @@ impl Dock {
             }
             let size = ICON * scales[i];
             let top = bottom - size;
+            let xd = x + self.offs.get(i).copied().unwrap_or(0.0) / s; // gliding after a reorder
             let icon = self.icons.get(&it.path).and_then(|o| o.as_ref());
-            draw_icon(&mut c, x, top, size, icon);
+            draw_icon(&mut c, xd, top, size, icon);
             if !it.wins.is_empty() {
                 // One dot per open window (up to three).
                 let dot = 4.0;
                 let n = it.wins.len().min(3) as f32;
                 let total = n * dot + (n - 1.0) * 3.0;
-                let x0 = x + ICON * scales[i] / 2.0 - total / 2.0;
+                let x0 = xd + ICON * scales[i] / 2.0 - total / 2.0;
                 for k in 0..n as usize {
                     c.rrect(x0 + k as f32 * (dot + 3.0), HEAD + DH - 5.0, dot, dot, dot / 2.0, [255, 255, 255, 200]);
                 }
             }
-            rects.push([x * s, top * s, (x + size) * s, bottom * s]);
+            rects.push([xd * s, top * s, (xd + size) * s, bottom * s]);
             x += size + GAP;
         }
 
@@ -944,6 +957,19 @@ impl Dock {
             to = from;
         }
         if to != from {
+            // Each icon keeps its drawn spot at first, then glides into its new slot.
+            let n = self.rects.len();
+            self.offs.resize(n, 0.0);
+            let xs: Vec<f32> = self.rects.iter().map(|r| r[0]).collect(); // drawn now (with glides)
+            let base: Vec<f32> = (0..n).map(|k| xs[k] - self.offs[k]).collect(); // the slots
+            if from < n && to < n {
+                let mut shown = xs.clone();
+                let v = shown.remove(from);
+                shown.insert(to, v);
+                for k in 0..n {
+                    self.offs[k] = shown[k] - base[k];
+                }
+            }
             let it = self.items.remove(from);
             let path = it.path.clone();
             self.items.insert(to, it);
@@ -1400,7 +1426,6 @@ fn window_title(h: isize) -> String {
     let mut buf = [0u16; 256];
     let n = unsafe { GetWindowTextW(HWND(h as *mut c_void), &mut buf) } as usize;
     let t = String::from_utf16_lossy(&buf[..n.min(255)]);
-    let t = t.replace('&', "&&");
     if t.chars().count() > 48 {
         format!("{}...", t.chars().take(46).collect::<String>())
     } else if t.is_empty() {
@@ -1410,23 +1435,10 @@ fn window_title(h: isize) -> String {
     }
 }
 
-/// A native pop-up menu at the mouse; returns the chosen command (0 = none).
+/// The right-click menu (liquid glass, see menu.rs); returns the chosen command (0 = none).
 unsafe fn show_menu(hwnd: HWND, entries: &[(usize, String, bool)]) -> usize {
-    let Ok(menu) = CreatePopupMenu() else { return 0 };
-    for (id, text, checked) in entries {
-        if *id == 0 {
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            continue;
-        }
-        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-        let _ = AppendMenuW(menu, if *checked { MF_STRING | MF_CHECKED } else { MF_STRING }, *id, PCWSTR(wide.as_ptr()));
-    }
-    let _ = SetForegroundWindow(hwnd);
-    let mut pt = POINT::default();
-    let _ = GetCursorPos(&mut pt);
-    let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN | TPM_CENTERALIGN, pt.x, pt.y, 0, hwnd, None);
-    let _ = DestroyMenu(menu);
-    cmd.0 as usize
+    let scale = with_hwnd(hwnd, |d| d.scale).unwrap_or(1.0);
+    crate::menu::show(entries, scale)
 }
 
 impl Dock {
@@ -1581,7 +1593,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         if crate::preview::is_visible() {
                             d.show_preview(); // already open: follow the mouse to the next app
                         } else {
-                            SetTimer(hwnd, TIMER_PVSHOW, 450, None);
+                            SetTimer(hwnd, TIMER_PVSHOW, 130, None);
                         }
                     } else {
                         let _ = KillTimer(hwnd, TIMER_PVSHOW);

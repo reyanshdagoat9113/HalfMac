@@ -129,6 +129,7 @@ shows a short reason.
 | `src/glass.rs` | Glass look: capture, blur, tint, rim |
 | `src/controls.rs` | Volume, brightness, Bluetooth |
 | `src/popover.rs` | Quick-settings panel |
+| `src/menu.rs` | The dock's right-click menu (liquid glass) |
 | `src/preview.rs` | Dock window previews (live thumbnails) |
 | `src/icons.rs` | Speaker, sun, Bluetooth icons |
 | `src/dock.rs` | Dock (replaces the taskbar) |
