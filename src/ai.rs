@@ -274,12 +274,13 @@ fn row(c: &mut Ctx, label: &str, win: Option<Window>, base: f32) {
 /// The settings button: a filled gear (eight teeth, round hole) on a soft round hover plate.
 fn gear(c: &mut Ctx, hot: bool) {
     use std::f32::consts::{PI, TAU};
-    let (cx, cy) = (GEAR.0 + GEAR.2 / 2.0, GEAR.1 + GEAR.3 / 2.0);
+    let (cx, cy) = c.pt(GEAR.0 + GEAR.2 / 2.0, GEAR.1 + GEAR.3 / 2.0);
+    let k = c.s;
     if hot {
         c.rrect(GEAR.0, GEAR.1, GEAR.2, GEAR.3, GEAR.3 / 2.0, [255, 255, 255, 40]);
     }
     let col = [235, 235, 242, if hot { 255 } else { 190 }];
-    let (ro, ri, rh) = (7.4f32, 5.4f32, 2.5f32);
+    let (ro, ri, rh) = (7.4f32 * k, 5.4f32 * k, 2.5f32 * k);
     let mut pb = PathBuilder::new();
     // Outline: 8 teeth, each a flat-topped trapezoid.
     let step = TAU / 8.0;

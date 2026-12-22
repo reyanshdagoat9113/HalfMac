@@ -39,7 +39,7 @@ const SEG_H: f32 = 28.0;
 const BLUE: [u8; 4] = [10, 132, 255, 255];
 
 const TABS: [&str; 3] = ["AI", "Behavior", "Display"];
-const POLLS: [u8; 4] = [2, 5, 10, 30];
+const POLLS: [u8; 4] = [1, 2, 5, 10];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Id {
@@ -67,7 +67,7 @@ enum Row {
 
 fn rows(tab: usize) -> &'static [Row] {
     match tab {
-        0 => &[Row::Tiles, Row::Seg(Id::Poll, "Refresh limits every", &["2 min", "5 min", "10 min", "30 min"])],
+        0 => &[Row::Tiles, Row::Seg(Id::Poll, "Refresh limits every", &["1 min", "2 min", "5 min", "10 min"])],
         1 => &[
             Row::Seg(Id::Open, "Open the island with", &["Hover", "Click"]),
             Row::Seg(Id::Page, "Opens to", &["Last", "Media", "Timer", "CPU", "AI"]),
@@ -96,7 +96,7 @@ fn row_h(r: &Row) -> f32 {
 fn value(id: Id) -> usize {
     match id {
         Id::Tool => ai::tool_index(),
-        Id::Poll => POLLS.iter().position(|&m| m == ai::poll_mins()).unwrap_or(1),
+        Id::Poll => POLLS.iter().position(|&m| m == ai::poll_mins()).unwrap_or(2),
         Id::Open => cfg::OPEN_ON_CLICK.load(Relaxed) as usize,
         Id::Page => cfg::START_PAGE.load(Relaxed) as usize,
         Id::Scroll => cfg::SCROLL_PAGES.load(Relaxed) as usize,
@@ -337,7 +337,7 @@ impl Panel {
             clear.blend_mode = tiny_skia::BlendMode::Clear;
             clear.anti_alias = true;
             c.pm.fill_path(&path, &clear, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
-            crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), None, [28, 30, 40, 150], 70, true, s);
+            crate::glass::fill_glass(c.pm, &path, (bx, by, BODY_W * s, BODY_H * s), None, [24, 26, 36, 235], 70, true, s);
         }
 
         // Text with a soft dark shadow under it keeps it readable on any background.
@@ -382,7 +382,7 @@ impl Panel {
                         }
                         c.rrect(x, y, TILE, TILE, 16.0, [255, 255, 255, if hot { 52 } else { 34 }]);
                         let lift = if hot { 22 } else { 0 };
-                        c.rrect(x, y, TILE, TILE, 16.0, [30 + lift, 32 + lift, 44 + lift, 120]);
+                        c.rrect(x, y, TILE, TILE, 16.0, [44 + lift, 47 + lift, 60 + lift, 255]);
                         if let Some(img) = &self.logos[i] {
                             c.image(img, x + 11.0, y + 11.0, 36.0, 1.0);
                         }
