@@ -947,7 +947,7 @@ impl Dock {
     }
 
     /// Move the dragged kept app to where the mouse is (swapping with the icon under it).
-    fn drag_to(&mut self, mx: f32, my: f32) {
+    fn drag_to(&mut self, mx: f32, _my: f32) {
         let Some((from, start, active)) = self.drag else { return };
         if !active && (mx - start).abs() < 6.0 {
             return;
