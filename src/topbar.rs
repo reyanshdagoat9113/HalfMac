@@ -49,6 +49,9 @@ const ABN_FULLSCREENAPP: usize = 2;
 const TIMER_CLOCK: usize = 1;
 const TIMER_DISPLAY: usize = 2;
 const CLOCK_24H: bool = true;
+/// The app name gets this much room (dp); the window buttons start right after it, always at the same spot.
+const NAME_W: f32 = 170.0;
+const BTN_X: f32 = 42.0 + NAME_W + 12.0;
 
 /// The bar itself is fully transparent. Text and icons get a soft dark shadow so they stay
 /// readable on bright wallpapers (alpha 0-255, offset in dp).
@@ -381,12 +384,11 @@ impl Bar {
 
         // Window buttons: fixed spots right after the logo (they never move with the app name).
         let mut wbtn: Vec<(BarHit, f32)> = Vec::new();
-        let mut bx = 42.0;
+        let mut bx = BTN_X;
         for h in [BarHit::TaskView, BarHit::SwitchWin, BarHit::SwitchDesk, BarHit::NewDesk] {
             wbtn.push((h, bx + 13.0));
             bx += 28.0;
         }
-        let name_x = bx + 8.0;
 
         // ---- clickable areas ----
         let mut hits: Vec<([f32; 4], BarHit)> = Vec::new();
@@ -441,7 +443,7 @@ impl Bar {
             // App name (semibold).
             c.set_style(true, false);
             let (rgb, a) = ink([255, 255, 255], 1.0);
-            c.text(&app, name_x, base + dy, 13.0, rgb, a, (total_w * 0.3).max(120.0));
+            c.text(&app, 42.0, base + dy, 13.0, rgb, a, NAME_W);
             c.set_style(false, false);
 
             // Window buttons.

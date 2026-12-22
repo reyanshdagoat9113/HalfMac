@@ -38,7 +38,7 @@ use windows::Win32::UI::Controls::{IImageList, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{
     IShellItem, IShellItemImageFactory, IShellLinkW, SHAppBarMessage, SHCreateItemFromParsingName, SHEmptyRecycleBinW,
-    SIGDN_NORMALDISPLAY, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SHGetFileInfoW, SHGetImageList, ShellExecuteW, ShellLink, ABM_GETSTATE, ABM_SETSTATE,
+    SIGDN_NORMALDISPLAY, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SHGetFileInfoW, SHGetImageList, ShellExecuteW, ShellLink, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE, ABE_BOTTOM,
     APPBARDATA,
     SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SYSICONINDEX,
 };
@@ -121,6 +121,8 @@ struct Dock {
     suspended: bool,
     away: u32,
     edge: HWND,
+    /// Registered with Windows as a bottom bar ("always shown"), so windows stop above the dock.
+    reserved: bool,
     /// The glass body inside the window, in px: x, y, width (for the hide check).
     body: [f32; 3],
 }
@@ -273,6 +275,7 @@ unsafe fn create_dock(m: &crate::ui::Mon, core: bool) -> Result<()> {
             suspended: false,
             away: 0,
             edge,
+            reserved: false,
             body: [0.0; 3],
         });
     });
@@ -286,7 +289,8 @@ unsafe fn destroy_dock(hwnd: HWND) {
         let mut g = d.borrow_mut();
         g.iter().position(|x| x.hwnd == hwnd).map(|i| g.remove(i))
     });
-    if let Some(d) = gone {
+    if let Some(mut d) = gone {
+        d.reserve(false);
         let _ = DestroyWindow(d.edge);
         let _ = DestroyWindow(d.hwnd);
     }
@@ -326,11 +330,13 @@ fn sync_monitors() {
             destroy_dock(s.0);
         }
     }
+    apply_mode(); // new or re-fitted docks: redo the "always shown" space
 }
 
 /// Give the taskbar back (call when the app quits).
 pub fn shutdown() {
     with_all(|d| unsafe {
+        d.reserve(false);
         let _ = DestroyWindow(d.edge);
         if let Some(h) = d.tb_hook.take() {
             let _ = UnhookWinEvent(h);
@@ -372,6 +378,7 @@ pub fn set_suspended_on(area: RECT, on: bool) {
             return;
         }
         d.suspended = on;
+        d.reserve(!on && crate::settings::DOCK_FIXED.load(std::sync::atomic::Ordering::Relaxed));
         if on {
             d.shown = false;
             d.slide = 0.0;
@@ -391,6 +398,7 @@ pub fn set_suspended_on(area: RECT, on: bool) {
 pub fn apply_mode() {
     let fixed = crate::settings::DOCK_FIXED.load(std::sync::atomic::Ordering::Relaxed);
     with_all(|d| {
+        d.reserve(fixed && !d.suspended);
         if fixed {
             d.set_shown(true);
         } else {
@@ -656,6 +664,32 @@ impl Dock {
                 1.0 + MAG * 0.5 * (1.0 + (std::f32::consts::PI * d).cos())
             })
             .collect()
+    }
+
+    /// Keep (or give back) a strip along the bottom of this display so maximized windows stop
+    /// above the dock instead of sitting under it.
+    fn reserve(&mut self, on: bool) {
+        unsafe {
+            let mut abd = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, uEdge: ABE_BOTTOM, ..Default::default() };
+            if !on {
+                if self.reserved {
+                    SHAppBarMessage(ABM_REMOVE, &mut abd);
+                    self.reserved = false;
+                }
+                return;
+            }
+            if !self.reserved {
+                abd.uCallbackMessage = WM_APP + 40; // not used, but the call wants one
+                SHAppBarMessage(ABM_NEW, &mut abd);
+                self.reserved = true;
+            }
+            let h = ((DH + BOTTOM) * self.scale).round() as i32;
+            let r = self.rect;
+            abd.rc = RECT { left: r.left, top: r.bottom - h, right: r.right, bottom: r.bottom };
+            SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+            abd.rc.top = abd.rc.bottom - h;
+            SHAppBarMessage(ABM_SETPOS, &mut abd);
+        }
     }
 
     /// Slide the dock up (mouse at the bottom edge) or away (mouse left it).
