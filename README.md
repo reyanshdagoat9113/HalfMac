@@ -38,6 +38,7 @@ cargo run --release
 ## Top bar
 
 A slim, fully transparent bar across the top of your main screen (only the items are drawn, with a soft shadow so
+- Four buttons sit next to the app name: all windows (Win+Tab), switch window (Alt+Tab), switch desktop (Ctrl+Win+Right) and new desktop (Ctrl+Win+D). Right-click switch window or switch desktop to go back.
 they stay readable on bright wallpapers), with the island floating in its exact middle like a notch.
 
 - Left: a logo button (opens Start) and the name of the app in front.
@@ -121,7 +122,7 @@ shows a short reason.
 | File | What it does |
 |---|---|
 | `src/main.rs` | Entry point, DPI setup |
-| `src/topbar.rs` | Top bar: app name, Wi-Fi, battery, clock |
+| `src/topbar.rs` | Top bar: app name, window buttons (all windows, switch window, switch desktop, new desktop), Wi-Fi, battery, clock |
 | `src/glass.rs` | Glass look: capture, blur, tint, rim |
 | `src/controls.rs` | Volume, brightness, Bluetooth |
 | `src/popover.rs` | Quick-settings panel |

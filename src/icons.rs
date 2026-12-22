@@ -84,3 +84,60 @@ pub fn bluetooth(c: &mut Ctx, cx: f32, cy: f32, on: bool, col: Col) {
     }
 }
 
+
+// ------------------------------------------------------------ top bar window buttons
+
+/// Outline of a rounded rectangle, all in dp.
+fn frame(c: &mut Ctx, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, rgba: [u8; 4]) {
+    let s = c.s;
+    let (px, py) = c.pt(x, y);
+    if let Some(p) = crate::draw::rounded_rect(px, py, w * s, h * s, r * s) {
+        c.stroke(&p, width, rgba, false);
+    }
+}
+
+fn seg(c: &mut Ctx, a: (f32, f32), b: (f32, f32), width: f32, rgba: [u8; 4]) {
+    let (x0, y0) = c.pt(a.0, a.1);
+    let (x1, y1) = c.pt(b.0, b.1);
+    let mut pb = PathBuilder::new();
+    pb.move_to(x0, y0);
+    pb.line_to(x1, y1);
+    if let Some(p) = pb.finish() {
+        c.stroke(&p, width, rgba, false);
+    }
+}
+
+/// Task view (Win+Tab): a big window with a smaller one peeking out on each side.
+pub fn task_view(c: &mut Ctx, cx: f32, cy: f32, col: Col) {
+    let k = col([255, 255, 255, 235]);
+    frame(c, cx - 4.2, cy - 4.4, 8.4, 8.8, 1.8, 1.3, k);
+    seg(c, (cx - 7.0, cy - 2.2), (cx - 7.0, cy + 2.2), 1.3, k);
+    seg(c, (cx + 7.0, cy - 2.2), (cx + 7.0, cy + 2.2), 1.3, k);
+}
+
+/// Switch window (Alt+Tab): two windows, one in front of the other.
+pub fn switch_window(c: &mut Ctx, cx: f32, cy: f32, col: Col) {
+    let k = col([255, 255, 255, 235]);
+    seg(c, (cx - 2.0, cy - 6.0), (cx + 5.6, cy - 6.0), 1.3, k);
+    seg(c, (cx + 5.6, cy - 6.0), (cx + 5.6, cy + 1.4), 1.3, k);
+    frame(c, cx - 6.2, cy - 3.4, 9.6, 9.2, 1.8, 1.3, k);
+}
+
+/// Switch desktop: two arrows, right then left.
+pub fn switch_desktop(c: &mut Ctx, cx: f32, cy: f32, col: Col) {
+    let k = col([255, 255, 255, 235]);
+    seg(c, (cx - 6.5, cy - 2.6), (cx + 6.0, cy - 2.6), 1.3, k);
+    seg(c, (cx + 3.2, cy - 5.2), (cx + 6.0, cy - 2.6), 1.3, k);
+    seg(c, (cx + 3.2, cy), (cx + 6.0, cy - 2.6), 1.3, k);
+    seg(c, (cx + 6.5, cy + 2.6), (cx - 6.0, cy + 2.6), 1.3, k);
+    seg(c, (cx - 3.2, cy), (cx - 6.0, cy + 2.6), 1.3, k);
+    seg(c, (cx - 3.2, cy + 5.2), (cx - 6.0, cy + 2.6), 1.3, k);
+}
+
+/// New desktop: a screen with a plus in it.
+pub fn new_desktop(c: &mut Ctx, cx: f32, cy: f32, col: Col) {
+    let k = col([255, 255, 255, 235]);
+    frame(c, cx - 7.0, cy - 5.4, 14.0, 10.8, 2.4, 1.3, k);
+    seg(c, (cx - 2.6, cy), (cx + 2.6, cy), 1.3, k);
+    seg(c, (cx, cy - 2.6), (cx, cy + 2.6), 1.3, k);
+}

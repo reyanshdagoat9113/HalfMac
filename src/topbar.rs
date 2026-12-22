@@ -28,7 +28,8 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    keybd_event, TrackMouseEvent, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT, VK_LWIN, VK_N,
+    keybd_event, TrackMouseEvent, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_D, VK_LEFT,
+    VK_LWIN, VK_MENU, VK_N, VK_RIGHT, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ShellExecuteW, ABE_TOP, ABM_ACTIVATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
@@ -57,6 +58,10 @@ const SHADOW_DY: f32 = 0.9;
 #[derive(Clone, Copy, PartialEq)]
 enum BarHit {
     Logo,
+    TaskView,
+    SwitchWin,
+    SwitchDesk,
+    NewDesk,
     Wifi,
     Battery,
     Clock,
@@ -374,6 +379,17 @@ impl Bar {
             }
         }
 
+        // Window buttons, right after the app name.
+        c.set_style(true, false);
+        let name_w = c.text_width(&app, 13.0).min((total_w * 0.3).max(120.0));
+        c.set_style(false, false);
+        let mut wbtn: Vec<(BarHit, f32)> = Vec::new();
+        let mut bx = 42.0 + name_w + 18.0;
+        for h in [BarHit::TaskView, BarHit::SwitchWin, BarHit::SwitchDesk, BarHit::NewDesk] {
+            wbtn.push((h, bx + 13.0));
+            bx += 28.0;
+        }
+
         // ---- clickable areas ----
         let mut hits: Vec<([f32; 4], BarHit)> = Vec::new();
         let mut area = |c: &Ctx, lx0: f32, lx1: f32, h: BarHit| {
@@ -382,6 +398,9 @@ impl Bar {
             hits.push(([x0, y0, x1, y1], h));
         };
         area(&c, 8.0, 34.0, BarHit::Logo);
+        for (h, cx) in &wbtn {
+            area(&c, cx - 13.0, cx + 13.0, *h);
+        }
         area(&c, clock_x - 8.0, total_w - 6.0, BarHit::Clock);
         if let Some((_, _, _, left, group)) = &battery {
             area(&c, left - 8.0, left + group + 8.0, BarHit::Battery);
@@ -426,6 +445,16 @@ impl Bar {
             let (rgb, a) = ink([255, 255, 255], 1.0);
             c.text(&app, 42.0, base + dy, 13.0, rgb, a, (total_w * 0.3).max(120.0));
             c.set_style(false, false);
+
+            // Window buttons.
+            for (h, cx) in &wbtn {
+                match h {
+                    BarHit::TaskView => icons::task_view(&mut c, *cx, mid + dy, &col),
+                    BarHit::SwitchWin => icons::switch_window(&mut c, *cx, mid + dy, &col),
+                    BarHit::SwitchDesk => icons::switch_desktop(&mut c, *cx, mid + dy, &col),
+                    _ => icons::new_desktop(&mut c, *cx, mid + dy, &col),
+                }
+            }
 
             // Clock.
             let (rgb, a) = ink([245, 245, 247], 1.0);
@@ -693,8 +722,36 @@ fn win_key(extra: Option<u8>) {
 /// Where a bar sits (for the panel that opens under it): right edge, top, scale.
 type Anchor = (i32, i32, f32);
 
+/// Press a key combo: modifiers down, key down/up, modifiers up.
+fn combo(mods: &[u16], key: u16) {
+    unsafe {
+        let up = KEYEVENTF_KEYUP;
+        for m in mods {
+            keybd_event(*m as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
+        }
+        keybd_event(key as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
+        keybd_event(key as u8, 0, up, 0);
+        for m in mods.iter().rev() {
+            keybd_event(*m as u8, 0, up, 0);
+        }
+    }
+}
+
+/// Right-click: the "back" version of a button (previous desktop).
+fn click_back(h: BarHit) {
+    if h == BarHit::SwitchDesk {
+        combo(&[VK_CONTROL.0, VK_LWIN.0], VK_LEFT.0);
+    } else if h == BarHit::SwitchWin {
+        combo(&[VK_MENU.0, VK_SHIFT.0], VK_TAB.0);
+    }
+}
+
 fn click(h: BarHit, anchor: Anchor) {
     match h {
+        BarHit::TaskView => combo(&[VK_LWIN.0], VK_TAB.0),
+        BarHit::SwitchWin => combo(&[VK_MENU.0], VK_TAB.0),
+        BarHit::SwitchDesk => combo(&[VK_CONTROL.0, VK_LWIN.0], VK_RIGHT.0),
+        BarHit::NewDesk => combo(&[VK_CONTROL.0, VK_LWIN.0], VK_D.0),
         BarHit::Logo => win_key(None),
         BarHit::Clock => win_key(Some(VK_N.0 as u8)),
         BarHit::Wifi => open("ms-availablenetworks:"),
@@ -746,6 +803,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let (mx, my) = xy(lp);
             if let Some((Some(h), anchor)) = with_hwnd(hwnd, |b| (b.hit_test(mx, my), (b.rect.right, b.rect.top, b.scale))) {
                 click(h, anchor);
+            }
+            crate::island::raise();
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let (mx, my) = xy(lp);
+            if let Some(Some(h)) = with_hwnd(hwnd, |b| b.hit_test(mx, my)) {
+                click_back(h);
             }
             crate::island::raise();
             LRESULT(0)
