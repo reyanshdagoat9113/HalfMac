@@ -50,7 +50,7 @@ const TIMER_CLOCK: usize = 1;
 const TIMER_DISPLAY: usize = 2;
 const CLOCK_24H: bool = true;
 /// The app name gets this much room (dp); the window buttons start right after it, always at the same spot.
-const NAME_W: f32 = 170.0;
+const NAME_W: f32 = 100.0;
 const BTN_X: f32 = 42.0 + NAME_W + 12.0;
 
 /// The bar itself is fully transparent. Text and icons get a soft dark shadow so they stay

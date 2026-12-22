@@ -35,7 +35,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::{IImageList, WM_MOUSELEAVE};
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{
     IShellItem, IShellItemImageFactory, IShellLinkW, SHAppBarMessage, SHCreateItemFromParsingName, SHEmptyRecycleBinW,
     SIGDN_NORMALDISPLAY, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SHGetFileInfoW, SHGetImageList, ShellExecuteW, ShellLink, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE, ABE_BOTTOM,
@@ -123,6 +123,8 @@ struct Dock {
     edge: HWND,
     /// Registered with Windows as a bottom bar ("always shown"), so windows stop above the dock.
     reserved: bool,
+    /// Dragging a kept app to reorder: (item index, mouse x where it started, moved enough to count).
+    drag: Option<(usize, f32, bool)>,
     /// The glass body inside the window, in px: x, y, width (for the hide check).
     body: [f32; 3],
 }
@@ -276,6 +278,7 @@ unsafe fn create_dock(m: &crate::ui::Mon, core: bool) -> Result<()> {
             away: 0,
             edge,
             reserved: false,
+            drag: None,
             body: [0.0; 3],
         });
     });
@@ -895,6 +898,43 @@ impl Dock {
         })
     }
 
+    /// Is this icon a kept app (the only kind that can be dragged around)?
+    fn is_pinned(&self, i: usize) -> bool {
+        self.items.get(i).map(|it| !it.after_div && !it.bin).unwrap_or(false)
+    }
+
+    /// Move the dragged kept app to where the mouse is (swapping with the icon under it).
+    fn drag_to(&mut self, mx: f32, my: f32) {
+        let Some((from, start, active)) = self.drag else { return };
+        if !active && (mx - start).abs() < 6.0 {
+            return;
+        }
+        let mut to = self.hit(mx, my).unwrap_or(from);
+        if !self.is_pinned(to) {
+            to = from;
+        }
+        if to != from {
+            let it = self.items.remove(from);
+            let path = it.path.clone();
+            self.items.insert(to, it);
+            if from < self.cur.len() && to < self.cur.len() {
+                let c = self.cur.remove(from);
+                self.cur.insert(to, c);
+            }
+            if let Some(pi) = self.pins.iter().position(|p| *p == path) {
+                let p = self.pins.remove(pi);
+                // Put it right before/after the pin of the icon it took the place of.
+                let target = self.items.get(if to > from { to - 1 } else { to + 1 }).map(|o| o.path.clone());
+                let at = target.and_then(|t| self.pins.iter().position(|q| *q == t)).map(|k| if to > from { k + 1 } else { k });
+                self.pins.insert(at.unwrap_or(pi).min(self.pins.len()), p);
+            }
+            self.save_pins();
+            self.drag = Some((to, start, true));
+        } else {
+            self.drag = Some((from, start, true));
+        }
+    }
+
     fn activate(&self, i: usize) {
         let Some(it) = self.items.get(i) else { return };
         unsafe {
@@ -1499,6 +1539,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     d.tracking = true;
                 }
                 d.mouse = Some(mx as f32);
+                if d.drag.is_some() {
+                    d.drag_to(mx as f32, my as f32);
+                }
                 d.hover = d.hit(mx as f32, my as f32);
                 d.kick();
             });
@@ -1513,13 +1556,34 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
             LRESULT(0)
         }
-        WM_LBUTTONUP => {
+        WM_LBUTTONDOWN => {
             let (mx, my) = xy(lp);
             with_hwnd(hwnd, |d| {
                 if let Some(i) = d.hit(mx as f32, my as f32) {
+                    if d.is_pinned(i) {
+                        d.drag = Some((i, mx as f32, false));
+                        let _ = SetCapture(hwnd);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let (mx, my) = xy(lp);
+            let _ = ReleaseCapture();
+            with_hwnd(hwnd, |d| {
+                let dragged = d.drag.take().map(|(_, _, active)| active).unwrap_or(false);
+                if dragged {
+                    // Dropped: tell the other displays' docks about the new order.
+                    unsafe { SetTimer(HWND(HWND_DOCK.load(Ordering::Relaxed) as *mut c_void), TIMER_REFRESH, 60, None) };
+                } else if let Some(i) = d.hit(mx as f32, my as f32) {
                     d.activate(i);
                 }
             });
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            with_hwnd(hwnd, |d| d.drag = None);
             LRESULT(0)
         }
         WM_RBUTTONUP => {

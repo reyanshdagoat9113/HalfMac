@@ -73,6 +73,7 @@ or Wi-Fi. Hidden while a fullscreen app (game, video) is in front.
 - Add / remove: right-click an icon for Keep in Dock / Remove from Dock / Close / Open (Recycle Bin: Empty).
   Right-click the dock's empty space for Add App to Dock... (pick an .exe or shortcut). The kept list is saved in
   `%LOCALAPPDATA%\\HalfMac\\pinned.txt` (first run starts from what was pinned to your Windows taskbar).
+- Drag a kept app left or right to change its place; the new order is saved. (Apps that are only running, and the Recycle Bin, stay where they are.)
 - Laid out like the Mac dock: big bare icons packed close, in a low capsule only a little taller than they are.
   They grow smoothly near the mouse (a short animation that only runs while they move) and a small frosted
   bubble with the app name appears above the hovered one.
